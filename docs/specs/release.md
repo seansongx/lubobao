@@ -127,6 +127,8 @@ xiaofany.com 后台还要先建好软件：slug `lubobao`、框架 `tauri`，「
 - 调试构建可以用环境变量 `LUBOBAO_UPDATER_ENDPOINT` 指向本地测试服务器（逗号分隔可写多个，按顺序尝试，整个替换配置里的接口），发布构建忽略它。兜底逻辑由 `cargo test -p lubobao --test updater_fallback` 用模拟运行时和本机假服务器检查：第一个接口 500、卡住或连不上时用第二个，204 时不再查第二个，GitHub 那一端收不到 `X-Client-Id`；下载地址 500 或中途断开时从 GitHub 下载同一版本（用只在测试里用的密钥签名），GitHub 版本号不同时不下载、报原来的错误，签名不符时不换线路（主线路和备用线路都试过）。
 - fork 自己发版时，要把两个接口换成自己的（第二个里的 `seansongx/lubobao` 换成 fork 的仓库）并换上自己的公钥。
 
+Linux 构建会合并 `src-tauri/tauri.linux.conf.json`，把 `productName` 换成 `lubobao`。原因是 deb 的包名（`Package` 字段）由 Tauri 用 `productName` 生成，「录播宝」不是合法包名，dpkg 会拒绝安装（0.2.0 的 deb 就装不上）。菜单里显示的名字由 `src-tauri/linux/lubobao.desktop` 模板写成「录播宝」，窗口标题仍是 `tauri.conf.json` 里的「录播宝」。
+
 本地 `npm run tauri build` 默认会生成更新包，需要签名私钥；没有时加 `--config '{"bundle":{"createUpdaterArtifacts":false}}'` 跳过更新包。
 
 ## 尚未实测的部分

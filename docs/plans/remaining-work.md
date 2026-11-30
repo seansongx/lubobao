@@ -12,10 +12,7 @@
 
 两台设备目前都用不了，先解决。
 
-- [ ] **WSL**：已装 WSL 3.0.5，固件虚拟化已开、Hypervisor 在运行，但 WSL2 报「未启用虚拟化」，缺「虚拟机平台」组件，也还没装发行版。步骤：
-  1. 用管理员身份运行 `wsl --install --no-distribution`（启用「虚拟机平台」组件），然后重启。2026-11-30 已运行（退出码 0），还要再重启一次。
-  2. 运行 `wsl --install Ubuntu-24.04`。
-  3. 在 WSL 里装 `ffmpeg`（只用来跑 `ffprobe` 检查录出来的文件）、`docker.io` 和 AppImage 依赖的 `libfuse2t64`。
+- [x] **WSL**（2026-11-30）：Ubuntu 24.04，用户 `sean`，可以免密码 sudo。装了 ffmpeg、Docker、libfuse2t64、Rust、Node 22，仓库在 `~/lubobao`，可以在里面构建 deb 和 AppImage。「虚拟机平台」组件要用「更新并重启」才装得上，普通重启会一直推迟。WSL 走 Windows 上的 TUN 代理，能直接访问海外站点。xdotool 模拟的点击和按键进不了 WSLg 窗口，界面操作没法自动化，只能截图（`import -window <窗口 id>`）。
 - [x] **Mac mini**：已在线，`caffeinate` 阻止系统睡眠。系统代理是 `127.0.0.1:15732`，出口在新加坡机房，连接时有时会断在 TLS 握手（`tls handshake eof`），海外平台的测试要多试几次；TikTok 会弹防火墙验证页。开着系统代理时，`127.0.0.1` 的请求也会经过代理，所以有 2 个单元测试（`connection_error_includes_cause`、`platform_client_asks_for_gzip_and_decodes_it`）会失败，关掉系统代理就能通过。
 - [ ] **Mac mini 的图形界面**：通过 SSH 只能启动应用、查看进程、日志和文件，不能截图，也没法点界面。界面操作要用户在屏幕前做，或者打开「屏幕共享」后远程操作。
 - [x] 在 Mac mini 上装了 Rust（rustup stable，仓库在 `~/Code/lubobao`），可以跑 `cargo test` 和 `--ignored` 网络测试。
@@ -32,7 +29,7 @@ WSLg 没有系统托盘宿主，桌面通知也不完整。所以下面这几项
 
 ## 1. 发布下一个版本
 
-main 上有三类改动还没发布：0.2.0 之后接通的 9 个设置项，0.1.0 验收时修掉的 3 个问题，以及 macOS 的 FFmpeg 证书修复（`972c794`）。0.2.0 的 macOS 版录不了 HTTPS 流，所以这一版要尽快发。发布这个版本本身就是第 2、3 步要用的「真实升级链路」。
+main 上有三类改动还没发布：0.2.0 之后接通的 9 个设置项，0.1.0 验收时修掉的 3 个问题，以及两个修复：macOS 的 FFmpeg 证书（`972c794`），Linux deb 的包名。0.2.0 的 macOS 版录不了 HTTPS 流，deb 也装不上，所以这一版要尽快发。发布这个版本本身就是第 2、3 步要用的「真实升级链路」。
 
 - [ ] 确定版本号（建议 0.3.0），写 `docs/release-notes/0.3.0.md`。
 - [ ] Windows 上先装 0.2.0，再用应用内更新升级到 0.3.0。这一步验证真实发布链路：xiaofany.com 升级接口、下载、验签、安装后重启。
@@ -53,11 +50,12 @@ main 上有三类改动还没发布：0.2.0 之后接通的 9 个设置项，0.1
 
 ## 3. Linux 验收（WSL）
 
-- [ ] **FFmpeg 的 HTTPS**：查 Linux 版 FFmpeg（BtbN 构建）能不能验证 HTTPS 证书，macOS 版就出过这个问题。CLI 和 Docker 都要查，distroless 镜像里有 `/etc/ssl/certs/ca-certificates.crt`。
-- [ ] **CLI**：用 release 的 `lubobao-cli_*_linux_x64.tar.gz` 在真实直播间录一次（添加 → 开播自动录 → 下播收尾 → 文件可播放），补上功能地图里「CLI 真实直播间未单独验证」这一条。
-- [ ] **Docker**：按 `docker compose` 示例启动，确认挂载卷、时区和 `docker stop` 收尾。
-- [ ] **AppImage**：启动、下载 FFmpeg、录制、退出时确认并收尾，然后从 0.2.0 应用内更新到新版本。
-- [ ] **deb**：用 `sudo apt install ./….deb` 安装、启动、录制；检查更新时只提示去官网下载。
+- [x] **FFmpeg 的 HTTPS**（2026-11-30）：Linux 版（BtbN 构建，OpenSSL）能正常读 HTTPS，没有 macOS 那个问题。
+- [x] **CLI**（2026-11-30，release 的 0.2.0 x64 包）：SHA-256 校验通过，自己装好 FFmpeg 9.0.2。B站直播间添加后约 6 秒开始录制，SIGTERM 后正常收尾退出，没有残留 ffmpeg；77 秒的 TS 完整解码 0 错误。还差「下播收尾」，要等主播下播。
+- [x] **Docker**（2026-11-30，`ghcr.io/seansongx/lubobao:latest`，版本 0.2.0）：按 compose 示例启动，用内置的 `/opt/ffmpeg`，`TZ=Asia/Shanghai` 生效。添加后约 3 秒开始录制，`docker compose stop` 后收尾退出；卷里的 64 秒 TS 完整解码 0 错误。
+- [ ] **AppImage**：0.2.0 能启动（WSLg），自动下载 FFmpeg，界面显示正常。还差在界面里录制、退出确认，以及从 0.2.0 应用内更新到新版本（界面操作要人来做）。
+- [x] **deb 装不上**（2026-11-30）：0.2.0 的 deb 包名是「录播宝」，dpkg 报 `invalid package name`，拒绝安装。修复：用 `tauri.linux.conf.json` 把 Linux 的 `productName` 改成 `lubobao`，菜单名由 desktop 模板写成「录播宝」。在 WSL 里构建的新 deb 能用 apt 装上，菜单名、启动和界面都正常，SIGTERM 后 0.5 秒退出，没有残留进程；AppImage 的 desktop 文件也一样。
+- [ ] **deb**：在界面里录制；检查更新时只提示去官网下载。
 - [ ] 把「WSL 的限制」里列出的几项在功能地图里写明，等有真实 Linux 桌面再验证。
 
 ## 4. 23 个平台的真实直播间验证
