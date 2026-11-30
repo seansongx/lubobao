@@ -15,7 +15,7 @@
 
 ## 进行中的计划（plans）
 
-暂无。
+- [剩余工作计划](plans/remaining-work.md)
 
 ## 决策记录（decisions）
 
