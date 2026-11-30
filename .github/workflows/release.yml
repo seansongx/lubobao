@@ -271,7 +271,7 @@ jobs:
 
           ## 首次打开提示
 
-          安装包暂未做代码签名：
+          录播宝是开源免费软件，安装包不做代码签名，第一次打开时系统会提示：
 
           - **Windows**：SmartScreen 提示“已保护你的电脑”时，点“更多信息”→“仍要运行”。
           - **macOS**：推荐在终端执行一键安装 `curl -fsSL https://lubobao.xiaofany.com/install.sh | sh`，它会下载对应芯片的版本、校验 SHA-256 后装进“应用程序”，不需要额外放行。手动下载 dmg 时：把录播宝拖进“应用程序”，先双击打开一次；macOS 15 及以上被拦下后，到“系统设置 → 隐私与安全性”底部点“仍要打开”（更早的系统可以在 Finder 里右键点应用 →“打开”）。如果提示“已损坏，无法打开”，在终端执行 `xattr -dr com.apple.quarantine /Applications/录播宝.app` 后再打开。

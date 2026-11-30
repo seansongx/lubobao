@@ -4,7 +4,7 @@
 
 录播宝是一个开源的直播录制工具。添加抖音、快手、B站、TikTok、YouTube 等平台的直播间后，它在后台定时检测，主播开播就用 FFmpeg 开始录制，下播后自动收尾，录像保存在你自己的电脑或服务器上。提供 Windows、macOS、Linux 桌面版，以及无界面的命令行版和 Docker 镜像。
 
-> 当前是 0.2 公测版。安装包没有购买代码签名证书，第一次打开时系统会提示，见[首次打开](#首次打开)。
+> 当前是 0.2 公测版。安装包不做代码签名，第一次打开时系统会提示，见[首次打开](#首次打开)。
 
 ![直播间：任务表与右侧详情](docs/screenshots/rooms.png)
 
@@ -45,7 +45,7 @@ curl -fsSL https://lubobao.xiaofany.com/install.sh | sh
 
 ### 首次打开
 
-安装包还没有代码签名，系统第一次打开时会提示来源未知，放行一次即可。详细步骤见官网的[首次打开](https://lubobao.xiaofany.com/#first-run)。
+安装包不做代码签名，系统第一次打开时会提示来源未知，放行一次即可。详细步骤见官网的[首次打开](https://lubobao.xiaofany.com/#first-run)。
 
 - **Windows**：SmartScreen 提示「Windows 已保护你的电脑」时，点「更多信息」→「仍要运行」。
 - **macOS（手动安装的 dmg）**：macOS 15 及以后，第一次打开被拦截后到「系统设置 → 隐私与安全性」底部点「仍要打开」；macOS 14 及更早，在「应用程序」里按住 Control 点按「录播宝」，选「打开」。提示「已损坏，无法打开」时，在终端执行 `xattr -dr com.apple.quarantine /Applications/录播宝.app` 后重新打开。

@@ -56,7 +56,8 @@ scope: 上线范围与验收状态、与 StreamCap 的有意差异、实现阶�
 - 应用内播放器（直播与录像预览）、任务网格视图。
 - 按时间窗定时监控、定时关机。
 - 英文界面、统计与公告、Web 远程管理。
-- 代码签名（Windows SmartScreen 和 macOS Gatekeeper 会提示未签名，需购买证书后加入）。
+
+不做代码签名（Windows 证书、Apple Developer ID），原因见[决策 0001](../decisions/0001-不做代码签名.md)。
 
 ## 用户从哪里进入
 

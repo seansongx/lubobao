@@ -19,6 +19,6 @@
 
 ## 决策记录（decisions）
 
-暂无。
+- [0001 不做代码签名](decisions/0001-不做代码签名.md)
 
 <!-- project-docs:index:end -->
