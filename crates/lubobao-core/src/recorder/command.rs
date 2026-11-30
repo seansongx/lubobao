@@ -206,10 +206,55 @@ pub fn ffmpeg_proxy(proxy: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// macOS 自带的 CA 证书包。
+pub const MACOS_CERT_FILE: &str = "/etc/ssl/cert.pem";
+
+/// 录制时给 FFmpeg 设的 `SSL_CERT_FILE`。
+///
+/// macOS 上分发的 FFmpeg 静态链接 OpenSSL，默认证书路径是构建机上的
+/// `/Volumes/ffmpeg_arm64/tool/openssl/cert.pem`，用户机器上不存在，
+/// 所有 HTTPS 输入都会 `certificate verify failed`。这时改用系统证书包。
+/// 用户自己设了 `SSL_CERT_FILE` 或 `SSL_CERT_DIR` 时不覆盖。
+pub fn ffmpeg_cert_file() -> Option<&'static Path> {
+    cert_file_for(
+        cfg!(target_os = "macos"),
+        std::env::var_os("SSL_CERT_FILE").is_some() || std::env::var_os("SSL_CERT_DIR").is_some(),
+        |path| path.is_file(),
+    )
+}
+
+fn cert_file_for(
+    is_macos: bool,
+    user_configured: bool,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<&'static Path> {
+    let path = Path::new(MACOS_CERT_FILE);
+    (is_macos && !user_configured && exists(path)).then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn macos_ffmpeg_uses_the_system_cert_bundle() {
+        assert_eq!(
+            cert_file_for(true, false, |_| true),
+            Some(Path::new(MACOS_CERT_FILE))
+        );
+    }
+
+    #[test]
+    fn cert_bundle_is_left_alone_when_user_set_one_or_it_is_missing() {
+        assert_eq!(cert_file_for(true, true, |_| true), None);
+        assert_eq!(cert_file_for(true, false, |_| false), None);
+    }
+
+    #[test]
+    fn cert_bundle_is_only_set_on_macos() {
+        assert_eq!(cert_file_for(false, false, |_| true), None);
+    }
 
     fn args_of(spec: &CommandSpec<'_>) -> Vec<String> {
         build_args(spec)

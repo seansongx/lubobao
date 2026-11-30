@@ -562,6 +562,9 @@ async fn start_inner(
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if let Some(cert_file) = command::ffmpeg_cert_file() {
+            command.env("SSL_CERT_FILE", cert_file);
+        }
         #[cfg(windows)]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
