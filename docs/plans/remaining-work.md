@@ -12,11 +12,10 @@
 
 两台设备目前都用不了，先解决。
 
-- [ ] **WSL**：本机还没开虚拟化，WSL2 起不来，也没装发行版。步骤：
-  1. 在 BIOS/UEFI 里打开 CPU 虚拟化（Intel VT-x 或 AMD SVM）。
-  2. 用管理员身份运行 `wsl --install --no-distribution`（会启用「虚拟机平台」组件），然后重启。
-  3. 运行 `wsl --install Ubuntu-24.04`。
-  4. 在 WSL 里装 `ffmpeg`（只用来跑 `ffprobe` 检查录出来的文件）、`docker.io` 和 AppImage 依赖的 `libfuse2t64`。
+- [ ] **WSL**：已装 WSL 3.0.5，固件虚拟化已开、Hypervisor 在运行，但 WSL2 报「未启用虚拟化」，应该是缺「虚拟机平台」组件，而且还没装发行版。步骤：
+  1. 用管理员身份运行 `wsl --install --no-distribution`（启用「虚拟机平台」组件），然后重启。
+  2. 运行 `wsl --install Ubuntu-24.04`。
+  3. 在 WSL 里装 `ffmpeg`（只用来跑 `ffprobe` 检查录出来的文件）、`docker.io` 和 AppImage 依赖的 `libfuse2t64`。
 - [ ] **Mac mini**：Tailscale 显示离线。要先唤醒它，再确认 Tailscale 已登录。然后在系统设置里关掉「可能时使硬盘进入睡眠」，打开「防止自动进入睡眠」，免得长时间录制时断线。
 - [ ] **Mac mini 的图形界面**：通过 SSH 只能启动应用、查看进程、日志和文件，没法点界面。界面操作要用户在屏幕前做，或者打开「屏幕共享」后远程操作。
 - [ ] （可选）在 Mac mini 上装 Rust 工具链。本机没有 Rust，装上以后可以在 Mac mini 上跑 `cargo test` 和 `--ignored` 网络测试，不用每次都等 CI。
