@@ -13,7 +13,7 @@
 从 [GitHub Release](https://github.com/seansongx/lubobao/releases) 下载对应架构的压缩包（校验值见 `SHA256SUMS.txt`）：
 
 ```sh
-version=0.1.0
+version=0.3.0
 arch=x64            # ARM 服务器（树莓派 4/5、鲲鹏、Graviton 等）用 arm64
 tar -xzf lubobao-cli_${version}_linux_${arch}.tar.gz
 sudo install -m 755 lubobao-cli_${version}_linux_${arch}/lubobao-cli /usr/local/bin/
