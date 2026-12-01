@@ -548,6 +548,12 @@ pub fn classify_ytdlp_error(stderr: &str, with_cookie: bool) -> YtdlpFailure {
 /// challenges; the single-file build unpacks itself first).
 const YTDLP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// yt-dlp clients to ask. yt-dlp's default clients (2026.11.23) only return
+/// separate audio-only and video-only HLS for live streams, which FFmpeg
+/// cannot record as one input; the `mweb` client still lists the muxed HLS
+/// formats (91–96). Keeping `default` leaves yt-dlp's own choices in place.
+const YTDLP_PLAYER_CLIENTS: &str = "youtube:player_client=default,mweb";
+
 /// Arguments for `yt-dlp -j`. The cookie file and proxy are optional.
 pub fn ytdlp_args(
     paths: &ToolPaths,
@@ -573,6 +579,8 @@ pub fn ytdlp_args(
     args.push(runtime);
     args.push("--cache-dir".into());
     args.push(paths.cache_dir.clone().into_os_string());
+    args.push("--extractor-args".into());
+    args.push(YTDLP_PLAYER_CLIENTS.into());
     if let Some(proxy) = proxy {
         args.push("--proxy".into());
         args.push(proxy.into());
@@ -1110,6 +1118,10 @@ mod tests {
         assert!(args.contains(&"-j".to_string()));
         assert_eq!(after("--js-runtimes").as_deref(), Some("deno:/t/deno"));
         assert_eq!(after("--cache-dir").as_deref(), Some("/t/cache"));
+        assert_eq!(
+            after("--extractor-args").as_deref(),
+            Some("youtube:player_client=default,mweb")
+        );
         assert_eq!(after("--proxy").as_deref(), Some("http://127.0.0.1:7890"));
         assert_eq!(after("--cookies").as_deref(), Some("/t/.tmp/cookies-1.txt"));
         assert_eq!(args.last().unwrap(), "https://www.youtube.com/watch?v=x");
