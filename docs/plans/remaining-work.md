@@ -38,16 +38,30 @@
 
 ## 4. 23 个平台的真实直播间验证
 
-每个平台走一遍「开播自动录 → 下播收尾 → 文件可播放」，结果写进平台登记。用 CLI 在 WSL 或 Mac mini 上挂着跑，同时加多个直播间。每批次结束后用 `ffprobe` 检查文件，并完整解码一遍。
+每个平台走一遍「开播自动录 → 下播收尾 → 文件可播放」，结果写进平台登记。每批结束后用 `ffprobe` 检查文件，并完整解码一遍。
 
-2026-11-30 在 Mac mini 上跑的阶段结果（只有链接解析和 30 秒录制，还没走「下播收尾」）：
+**正在进行**（2026-11-30 15:28 起，Mac mini）：
 
-- 链接解析（`--ignored` 网络测试）：国内平台全部通过，快手被限流（「请求过快」）。海外平台走代理时，YouTube、SOOP、CHZZK、ShowRoom、17Live 通过，Twitch 和 TwitCasting 重试后通过。TikTok 返回防火墙验证页，原因是代理出口是机房 IP。
-- 30 秒录制：SOOP、Twitch、CHZZK 通过。ShowRoom 走代理时连接断开，不走代理时 CDN 返回 403（中国大陆需要代理）。YouTube 失败，报 yt-dlp 没有给出可录的 HLS 流，原因待查。
+- 主程序：`~/lbb-verify/lubobao-cli`，用的是 main `51f9d55` 构建的 CLI，复制出来固定版本。数据目录 `~/lbb-verify/data`，录像在 `~/lbb-verify/rec`，日志 `~/lbb-verify/run.log`。检测间隔 60 秒，画质标清（SD），磁盘剩余低于 50 GB 时停止录制。TikTok、Twitch、ShowRoom、CHZZK、YouTube、TwitCasting 走代理 `127.0.0.1:15732`。用 `caffeinate -i` 防止睡眠。
+- YouTube 单独跑一组：`~/lbb-verify-yt/`，用的是带 YouTube 修复的 CLI（`3f234e9`），录像也写进 `~/lbb-verify/rec`。
+- 查看进度：`ssh macmini 'bash ~/lbb-verify/status.sh'`，会列出直播间状态、磁盘余量和动态里的下播、转换、出错记录。录像约每小时增加 9 GB。
+- 结束后要停掉两个 run（`lubobao-cli --data-dir <目录>/data shutdown`），并清理录像。
 
-- [ ] 第一批（国内主流）：B站、虎牙、斗鱼、小红书、YY、网易CC、微博。
-- [ ] 第二批（国内其他）：AcFun、花椒、酷狗、六间房、百度、知乎、猫耳FM。映客要先确认接口还能不能取到流（2026-11-23 实测不返回 `live_addr`）。
-- [ ] 第三批（海外，需要代理）：TikTok、Twitch、YouTube、SOOP、CHZZK、TwitCasting、ShowRoom、17Live。
+| 状态 | 平台 |
+| --- | --- |
+| 开播后自动录制（17 个，15:28 前后开始） | B站、虎牙、斗鱼、AcFun、酷狗、六间房、猫耳FM、YY、网易CC、映客、花椒、Twitch、CHZZK、SOOP、ShowRoom、TwitCasting、YouTube |
+| 走过一次「断流 → 收尾 → 转 MP4」，然后接着录 | CHZZK |
+| 等下播 | 上面全部。网易CC 的直播间可能是重播，不一定会下播 |
+| 没找到能测的直播间 | 小红书（直播间 id 每场不同，列表要登录）、微博（直播列表要访客或登录 Cookie）、百度（列表接口要签名）、知乎（没有公开的直播列表）、17Live（网页被 Akamai 拒绝，列表接口要 token）、TikTok（代理出口是机房 IP，弹防火墙验证页） |
+
+映客：功能地图记着 2026-11-23 实测接口不返回 `live_addr`，但这次能正常开始录制，等下播收尾后再更新平台登记。
+
+YouTube：yt-dlp 默认客户端对直播只给分开的音频流和视频流，所有 YouTube 直播间都报「没有给出可录制的 HLS 流」。`3f234e9` 加了 `mweb` 客户端后，30 秒录制测试通过（详见功能地图「YouTube 解析」）。这个修复还没发布。
+
+更早的阶段结果（Mac mini，只有链接解析和 30 秒录制）：国内平台的链接解析全部通过，快手被限流；海外平台走代理时，YouTube、SOOP、CHZZK、ShowRoom、17Live 解析通过，Twitch 和 TwitCasting 重试后通过。
+
+- [ ] 等下播，检查每个平台的收尾、转 MP4、回到「等待开播」，解码文件，写进平台登记。
+- [ ] 为没找到直播间的 6 个平台想办法（例如请用户提供在播的链接，或者填 Cookie 后再找）。
 - [ ] 验证失败的平台各开一个 issue，不在这里记。
 
 ## 5. 已知问题
