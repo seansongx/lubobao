@@ -145,3 +145,30 @@ pub async fn reveal_library_item(manager: Manager<'_>, path: String) -> LibraryR
     })
     .await
 }
+
+/// 手动创建当前设置的录像根目录（用于自定义目录不存在时的一键创建）。
+#[tauri::command]
+pub async fn create_library_root(manager: Manager<'_>) -> LibraryResult<()> {
+    blocking(&manager, move |root| {
+        if root.is_file() {
+            return Err(LibraryError::new(
+                LibraryErrorKind::RootNotDirectory,
+                format!("{} 是一个文件，无法创建为文件夹", root.display()),
+                root,
+            ));
+        }
+        std::fs::create_dir_all(root).map_err(|error| {
+            let kind = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                LibraryErrorKind::PermissionDenied
+            } else {
+                LibraryErrorKind::Io
+            };
+            LibraryError::new(
+                kind,
+                format!("无法创建录像目录 {}：{error}", root.display()),
+                root,
+            )
+        })
+    })
+    .await
+}

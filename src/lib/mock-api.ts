@@ -2086,6 +2086,9 @@ export function createMockBackend(): Backend {
       if (!isMockDir(found.node)) throw libraryFailure("invalid_target", `${path} 不是文件夹`);
       console.info("[mock] 打开文件夹", path || "（根目录）");
     },
+    async createLibraryRoot() {
+      console.info("[mock] 创建录像目录");
+    },
 
     async revealLibraryItem(path) {
       libraryLookup(path);

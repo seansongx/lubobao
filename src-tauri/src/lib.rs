@@ -114,7 +114,8 @@ pub fn run() {
             library::commands::get_library_usage,
             library::commands::open_library_file,
             library::commands::open_library_folder,
-            library::commands::reveal_library_item
+            library::commands::reveal_library_item,
+            library::commands::create_library_root
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

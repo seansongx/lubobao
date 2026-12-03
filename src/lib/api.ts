@@ -501,6 +501,8 @@ export interface Backend {
   openLibraryFolder(path: string): Promise<void>;
   /** 在系统文件管理器中显示并选中；path 为 "" 时打开根目录。 */
   revealLibraryItem(path: string): Promise<void>;
+  /** 手动创建当前设置的录像根目录。 */
+  createLibraryRoot(): Promise<void>;
 
   /** 检查更新。发现新版本时后端记下，供 downloadUpdate 使用。失败时以 UpdateError reject。 */
   checkUpdate(): Promise<UpdateCheck>;
@@ -566,6 +568,7 @@ const tauriBackend: Backend = {
   openLibraryFile: (path) => invoke("open_library_file", { path }),
   openLibraryFolder: (path) => invoke("open_library_folder", { path }),
   revealLibraryItem: (path) => invoke("reveal_library_item", { path }),
+  createLibraryRoot: () => invoke("create_library_root"),
 
   checkUpdate: () => invoke("check_update"),
   downloadUpdate: () => invoke("download_update"),

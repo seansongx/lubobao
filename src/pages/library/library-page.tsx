@@ -8,6 +8,7 @@ import {
   FileVideo,
   Folder,
   FolderOpen,
+  FolderPlus,
   FolderSearch,
   Layers,
   Copy,
@@ -40,7 +41,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOnPageActivate, usePageActive } from "@/components/page-activity";
-import { useDiskSpace, useLibraryUsage } from "@/components/use-library-space";
+import { refreshDiskSpace, useDiskSpace, useLibraryUsage } from "@/components/use-library-space";
 import {
   api,
   isLibraryError,
@@ -122,6 +123,12 @@ function buildRows(listed: LibraryEntry[]): Row[] {
   return rows;
 }
 
+/** 规范化路径以便比较是否为默认保存目录。 */
+function samePath(a: string, b: string): boolean {
+  const norm = (value: string) => value.trim().replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase();
+  return norm(a) !== "" && norm(a) === norm(b);
+}
+
 /** 根目录本身的问题：只显示根目录面包屑，提示去设置修改。 */
 function isRootError(error: LibraryError, path: string): boolean {
   return error.kind === "root_missing" || error.kind === "root_not_directory" || (path === "" && error.kind !== "not_found");
@@ -132,8 +139,23 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   const [load, setLoad] = useState<Load>({ state: "loading", previous: null });
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [defaultSavePath, setDefaultSavePath] = useState<string | null>(null);
+  const [creatingRoot, setCreatingRoot] = useState(false);
   const { space } = useDiskSpace();
   const active = usePageActive();
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .getSettingDefaults()
+      .then((defaults) => {
+        if (alive) setDefaultSavePath(defaults.live_save_path);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   const { snapshot: usage, refresh: refreshUsage } = useLibraryUsage(active);
   const request = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -169,6 +191,28 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
     setNotice(null);
     fetchListing(path);
     refreshUsage();
+  };
+
+  const createRoot = () => {
+    if (creatingRoot) return;
+    setCreatingRoot(true);
+    setNotice(null);
+    api
+      .createLibraryRoot()
+      .then(
+        () => {
+          toast.success("已创建录像目录");
+          refreshDiskSpace();
+          if (path) setPath("");
+          else fetchListing("");
+          refreshUsage();
+        },
+        (error: unknown) => {
+          const failure = toLibraryError(error);
+          setNotice(failure.message);
+        },
+      )
+      .finally(() => setCreatingRoot(false));
   };
 
   // 回到录像库：后台重新读取当前目录，读完前继续显示旧列表，不转圈、不清空；
@@ -431,20 +475,26 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
 
       <div className="mx-2.5 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden text-(length:--text-dense)">
         {load.state === "error" ? (
-          <LibraryErrorView
-            error={load.error}
-            atRoot={rootBroken}
-            onNavigate={onNavigate}
-            onRetry={rootBroken && path ? () => go("") : reload}
-            onRoot={() => go("")}
-          />
+          load.error.kind === "root_missing" && defaultSavePath && samePath(load.error.root, defaultSavePath) ? (
+            <EmptyFolder atRoot root={load.error.root} uncreated onNavigate={onNavigate} />
+          ) : (
+            <LibraryErrorView
+              error={load.error}
+              atRoot={rootBroken}
+              creatingRoot={creatingRoot}
+              onCreateRoot={createRoot}
+              onNavigate={onNavigate}
+              onRetry={rootBroken && path ? () => go("") : reload}
+              onRoot={() => go("")}
+            />
+          )
         ) : !listing ? (
           <div className="flex flex-1 items-center justify-center gap-2 text-muted-foreground">
             <Loader2 className="size-4 animate-spin" aria-hidden />
             正在读取录像目录…
           </div>
         ) : listing.entries.length === 0 ? (
-          <EmptyFolder atRoot={listing.path === ""} root={listing.root} />
+          <EmptyFolder atRoot={listing.path === ""} root={listing.root} onNavigate={onNavigate} />
         ) : (
           <>
             <div className="grid h-7 grid-cols-[minmax(0,1fr)_88px_112px_64px] items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
@@ -687,7 +737,17 @@ function RowAction(props: { label: string; onClick: () => void; children: ReactN
   );
 }
 
-function EmptyFolder({ atRoot, root }: { atRoot: boolean; root: string }) {
+function EmptyFolder({
+  atRoot,
+  root,
+  uncreated,
+  onNavigate,
+}: {
+  atRoot: boolean;
+  root: string;
+  uncreated?: boolean;
+  onNavigate?: Navigate;
+}) {
   return (
     <div className="flex flex-1 items-center justify-center">
       <div className="flex max-w-sm flex-col items-center gap-2 px-6 py-14 text-center">
@@ -697,9 +757,22 @@ function EmptyFolder({ atRoot, root }: { atRoot: boolean; root: string }) {
         <p className="m-0 text-sm font-medium">{atRoot ? "还没有录像" : "这个文件夹是空的"}</p>
         <p className="m-0 break-all text-muted-foreground">
           {atRoot
-            ? `录制完成的文件会按“平台/主播”保存在 ${root}，并显示在这里。`
+            ? uncreated
+              ? `开始录制后会自动创建目录，录像将按“平台/主播”保存在 ${root}。`
+              : `录制完成的文件会按“平台/主播”保存在 ${root}，并显示在这里。`
             : "这里没有子文件夹，也没有录像文件。"}
         </p>
+        {atRoot && uncreated && onNavigate && (
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" onClick={() => onNavigate("rooms")}>
+              前往直播间
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => onNavigate("settings", { settingsGroup: "record" })}>
+              <Settings aria-hidden />
+              更改目录
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -709,19 +782,22 @@ interface LibraryErrorViewProps {
   error: LibraryError;
   /** 错误出在根目录本身；只有这时才建议到设置中换保存目录。 */
   atRoot: boolean;
+  creatingRoot: boolean;
+  onCreateRoot: () => void;
   onNavigate: Navigate;
   onRetry: () => void;
   onRoot: () => void;
 }
 
-function LibraryErrorView({ error, atRoot, onNavigate, onRetry, onRoot }: LibraryErrorViewProps) {
+function LibraryErrorView({ error, atRoot, creatingRoot, onCreateRoot, onNavigate, onRetry, onRoot }: LibraryErrorViewProps) {
   const view = (() => {
     switch (error.kind) {
       case "root_missing":
         return {
           title: "找不到录像目录",
-          description: `保存目录 ${error.root} 不存在。可能是移动硬盘没有连接，或者目录被移动、删除。请到设置中修改保存目录。`,
+          description: `保存目录 ${error.root} 不存在。可能是移动硬盘没有连接，或者目录被移动、删除。可以手动创建该目录，或到设置中修改保存目录。`,
           settings: true,
+          canCreate: true,
         };
       case "root_not_directory":
         return {
@@ -756,9 +832,19 @@ function LibraryErrorView({ error, atRoot, onNavigate, onRetry, onRoot }: Librar
         </span>
         <p className="m-0 text-sm font-medium">{view.title}</p>
         <p className="m-0 break-all text-muted-foreground">{view.description}</p>
-        <div className="mt-2 flex gap-2">
+        <div className="mt-2 flex flex-wrap justify-center gap-2">
+          {"canCreate" in view && view.canCreate && (
+            <Button size="sm" onClick={onCreateRoot} disabled={creatingRoot}>
+              {creatingRoot ? <Loader2 className="animate-spin" aria-hidden /> : <FolderPlus aria-hidden />}
+              {creatingRoot ? "正在创建…" : "创建该目录"}
+            </Button>
+          )}
           {"settings" in view && view.settings && (
-            <Button size="sm" onClick={() => onNavigate("settings", { settingsGroup: "record" })}>
+            <Button
+              variant={"canCreate" in view && view.canCreate ? "outline" : "default"}
+              size="sm"
+              onClick={() => onNavigate("settings", { settingsGroup: "record" })}
+            >
               <Settings aria-hidden />
               前往设置
             </Button>
