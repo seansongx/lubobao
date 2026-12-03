@@ -20,8 +20,9 @@ import {
   type TaskId,
   type TaskSnapshot,
 } from "@/lib/api";
+import type { Navigate } from "@/components/navigation";
 import { AnchorAvatar, PlatformTag } from "@/pages/rooms/anchor";
-import { describeError, qualityLabels, type ErrorView } from "@/pages/rooms/format";
+import { describeError, fixActionForError, qualityLabels, type ErrorView } from "@/pages/rooms/format";
 import { Notice } from "@/pages/rooms/notice";
 import { statusText } from "@/pages/rooms/task-status";
 import { RecordOptions } from "@/pages/rooms/task-form-fields";
@@ -71,9 +72,10 @@ interface AddTaskDialogProps {
   onOpenChange: (open: boolean) => void;
   /** 添加成功或用户选择查看已有任务后定位到该任务。 */
   onShowTask: (id: TaskId) => void;
+  onNavigate?: Navigate;
 }
 
-export function AddTaskDialog({ open, onOpenChange, onShowTask }: AddTaskDialogProps) {
+export function AddTaskDialog({ open, onOpenChange, onShowTask, onNavigate }: AddTaskDialogProps) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   // 父组件每次打开都换 key 重新挂载，草稿从空白开始，不会闪出上一次的内容。
@@ -200,6 +202,14 @@ export function AddTaskDialog({ open, onOpenChange, onShowTask }: AddTaskDialogP
               onOpenChange(false);
               onShowTask(taskId);
             }}
+            onOpenSettings={
+              onNavigate
+                ? (group) => {
+                    onOpenChange(false);
+                    onNavigate("settings", { settingsGroup: group });
+                  }
+                : undefined
+            }
           />
 
           <DialogFooter>
@@ -247,7 +257,15 @@ export function AddTaskDialog({ open, onOpenChange, onShowTask }: AddTaskDialogP
   );
 }
 
-function PhaseView({ phase, onShowTask }: { phase: Phase; onShowTask: (id: TaskId) => void }) {
+function PhaseView({
+  phase,
+  onShowTask,
+  onOpenSettings,
+}: {
+  phase: Phase;
+  onShowTask: (id: TaskId) => void;
+  onOpenSettings?: (group: "accounts" | "network" | "components" | "record") => void;
+}) {
   switch (phase.step) {
     case "input":
       return null;
@@ -299,12 +317,24 @@ function PhaseView({ phase, onShowTask }: { phase: Phase; onShowTask: (id: TaskI
           </ul>
         </Notice>
       );
-    case "error":
+    case "error": {
+      const fix = onOpenSettings ? fixActionForError(phase.error.kind) : null;
       return (
-        <Notice tone="error" title={phase.error.title}>
+        <Notice
+          tone="error"
+          title={phase.error.title}
+          actions={
+            fix && onOpenSettings ? (
+              <Button type="button" variant="outline" size="xs" onClick={() => onOpenSettings(fix.group)}>
+                {fix.label}
+              </Button>
+            ) : undefined
+          }
+        >
           {phase.error.advice && <span className="block">{phase.error.advice}</span>}
           {phase.error.message && <span className="mt-0.5 block text-xs">原因：{phase.error.message}</span>}
         </Notice>
       );
+    }
   }
 }

@@ -37,17 +37,25 @@ export type UpdateFlow =
   | { step: "checking"; manual: boolean }
   | { step: "available"; update: UpdateInfo; install: UpdateInstallMode }
   | { step: "downloading"; update: UpdateInfo; progress: UpdateProgress | null }
+  /** 后台下载并校验完成，等待用户主动触发安装。 */
+  | { step: "ready"; update: UpdateInfo }
   /** 下载并校验完成，有录制在进行，等用户确认收尾后安装。 */
   | { step: "confirm"; update: UpdateInfo; recording: number }
   | { step: "installing"; update: UpdateInfo }
   | { step: "failed"; update: UpdateInfo; error: UpdateError };
 
 let flow: UpdateFlow = { step: "idle" };
+let dialogOpen = false;
 const listeners = new Set<() => void>();
 
-function setFlow(next: UpdateFlow) {
-  flow = next;
+function notify() {
   for (const listener of listeners) listener();
+}
+
+function setFlow(next: UpdateFlow, open?: boolean) {
+  flow = next;
+  if (open !== undefined) dialogOpen = open;
+  notify();
 }
 
 function subscribe(listener: () => void) {
@@ -59,6 +67,33 @@ function subscribe(listener: () => void) {
 
 export function useUpdateFlow() {
   return useSyncExternalStore(subscribe, () => flow);
+}
+
+function useDialogOpen() {
+  return useSyncExternalStore(subscribe, () => dialogOpen);
+}
+
+/** 重新打开已隐藏的更新对话框（例如后台下载中或已下载待安装）。 */
+export function openUpdateDialog() {
+  if (flow.step === "idle" || flow.step === "checking") return;
+  dialogOpen = true;
+  notify();
+}
+
+/** 安装已在后台下载并校验通过的更新包（有录制时先弹确认）。 */
+export async function installReadyUpdate() {
+  if (flow.step !== "ready") return;
+  const { update } = flow;
+  const recording = await api
+    .getSchedulerStatus()
+    .then((status) => status.recording)
+    .catch(() => 0);
+  if (recording > 0) {
+    setFlow({ step: "confirm", update, recording }, true);
+  } else {
+    setFlow({ step: "installing", update }, true);
+    await install(update);
+  }
 }
 
 function asUpdateError(error: unknown): UpdateError {
@@ -78,19 +113,28 @@ export function updateBusy(current: UpdateFlow = flow) {
  * 只在发现新版本时打扰用户。
  */
 export async function checkForUpdates({ manual }: { manual: boolean }) {
+  // 正在后台下载时，手动点击直接重新打开进度框；已下载就绪时直接触发安装。
+  if (flow.step === "downloading") {
+    if (manual) openUpdateDialog();
+    return;
+  }
+  if (flow.step === "ready") {
+    if (manual) void installReadyUpdate();
+    return;
+  }
   // 自动检查不打断已经打开的对话框；手动检查重新检查一次。
   if (updateBusy() || (!manual && flow.step !== "idle")) return;
-  setFlow({ step: "checking", manual });
+  setFlow({ step: "checking", manual }, false);
   try {
     const result = await api.checkUpdate();
     if (result.status === "upToDate") {
-      setFlow({ step: "idle" });
+      setFlow({ step: "idle" }, false);
       if (manual) toast.success(`已是最新版本（v${result.currentVersion}）`);
       return;
     }
-    setFlow({ step: "available", update: result.update, install: result.install });
+    setFlow({ step: "available", update: result.update, install: result.install }, true);
   } catch (error) {
-    setFlow({ step: "idle" });
+    setFlow({ step: "idle" }, false);
     const { kind, message } = asUpdateError(error);
     if (manual) {
       toast.error(kind === "network" ? `检查更新失败：${message}` : message);
@@ -101,21 +145,22 @@ export async function checkForUpdates({ manual }: { manual: boolean }) {
 }
 
 async function startDownload(update: UpdateInfo) {
-  setFlow({ step: "downloading", update, progress: null });
+  setFlow({ step: "downloading", update, progress: null }, true);
   const unlisten = api.onUpdateProgress((progress) => {
     if (flow.step === "downloading") setFlow({ ...flow, progress });
   });
   try {
     await api.downloadUpdate();
   } catch (error) {
-    setFlow({ step: "failed", update, error: asUpdateError(error) });
+    setFlow({ step: "failed", update, error: asUpdateError(error) }, true);
     return;
   } finally {
     void unlisten.then((stop) => stop());
   }
-  // 用户在下载时关了对话框：安装包留在后端，不自动安装，下次点「下载并安装」直接用。
-  if (flow.step !== "downloading") {
-    toast.info(`新版本 v${update.version} 已下载，可在 设置 → 关于 检查更新后安装`);
+  // 用户在下载时隐藏了对话框：保留已就绪状态，不打断当前操作，随时可在 设置 → 关于 一键安装。
+  if (!dialogOpen) {
+    setFlow({ step: "ready", update }, false);
+    toast.info(`新版本 v${update.version} 已下载完成，可在 设置 → 关于 直接安装`);
     return;
   }
   // 下载并校验完成：有录制时先确认，没有就直接收尾安装。
@@ -124,19 +169,19 @@ async function startDownload(update: UpdateInfo) {
     .then((status) => status.recording)
     .catch(() => 0);
   if (recording > 0) {
-    setFlow({ step: "confirm", update, recording });
+    setFlow({ step: "confirm", update, recording }, true);
   } else {
     await install(update);
   }
 }
 
 async function install(update: UpdateInfo) {
-  setFlow({ step: "installing", update });
+  setFlow({ step: "installing", update }, true);
   try {
     // 成功时应用随即退出（Windows 由安装器装好后再打开新版本，macOS、Linux 自动重启）。
     await api.installUpdate();
   } catch (error) {
-    setFlow({ step: "failed", update, error: asUpdateError(error) });
+    setFlow({ step: "failed", update, error: asUpdateError(error) }, true);
   }
 }
 
@@ -147,7 +192,17 @@ function locked(current: UpdateFlow = flow) {
 
 function later() {
   if (locked()) return;
-  setFlow({ step: "idle" });
+  if (flow.step === "downloading") {
+    // 后台继续下载，只收起对话框，保持前后端状态一致。
+    dialogOpen = false;
+    notify();
+    return;
+  }
+  if (flow.step === "confirm" || flow.step === "ready") {
+    setFlow({ step: "ready", update: flow.update }, false);
+    return;
+  }
+  setFlow({ step: "idle" }, false);
 }
 
 function formatBytes(bytes: number) {
@@ -167,6 +222,7 @@ function formatDate(value: string | null) {
  */
 export function UpdateDialog() {
   const current = useUpdateFlow();
+  const visible = useDialogOpen();
 
   useEffect(() => {
     const autoCheck = () => {
@@ -185,7 +241,7 @@ export function UpdateDialog() {
     };
   }, []);
 
-  const open = current.step !== "idle" && current.step !== "checking";
+  const open = visible && current.step !== "idle" && current.step !== "checking" && current.step !== "ready";
   return (
     <Dialog
       open={open}
@@ -198,7 +254,9 @@ export function UpdateDialog() {
   );
 }
 
-function UpdateContent({ flow: current }: { flow: Exclude<UpdateFlow, { step: "idle" } | { step: "checking" }> }) {
+type VisibleUpdateFlow = Exclude<UpdateFlow, { step: "idle" } | { step: "checking" } | { step: "ready" }>;
+
+function UpdateContent({ flow: current }: { flow: VisibleUpdateFlow }) {
   const { update } = current;
   const fixed = locked(current);
   const title =
@@ -250,7 +308,7 @@ function UpdateContent({ flow: current }: { flow: Exclude<UpdateFlow, { step: "i
   );
 }
 
-function UpdateStep({ flow: current }: { flow: Exclude<UpdateFlow, { step: "idle" } | { step: "checking" }> }) {
+function UpdateStep({ flow: current }: { flow: VisibleUpdateFlow }) {
   switch (current.step) {
     case "available":
       if (current.install === "manual") {
@@ -406,7 +464,7 @@ function FailedStep({ update, error }: { update: UpdateInfo; error: UpdateError 
     );
   }
   if (error.kind === "install") {
-    // 录制已经收尾、调度已停止，录播宝不再检测和录制：不能关闭，只能重启。
+    // 录制已经收尾、调度已停止，录播宝不再检测和录制：不能关闭，提供重启及日志/官网兜底。
     return (
       <>
         <div role="alert" className="space-y-1 text-(length:--text-dense)">
@@ -414,6 +472,21 @@ function FailedStep({ update, error }: { update: UpdateInfo; error: UpdateError 
           <p className="m-0 break-all text-xs text-muted-foreground">{error.message}</p>
         </div>
         <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              api.revealLogFile().catch((reason: unknown) => {
+                toast.error(`无法打开日志位置：${String(reason)}`);
+              });
+            }}
+          >
+            打开日志位置
+          </Button>
+          <Button type="button" variant="outline" onClick={() => void api.openUrl(WEBSITE_URL)}>
+            前往官网
+            <ExternalLink aria-hidden />
+          </Button>
           <Button
             type="button"
             onClick={() => {

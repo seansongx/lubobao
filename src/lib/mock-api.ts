@@ -623,7 +623,7 @@ const defaultSettings: Settings = {
   enable_proxy: true,
   proxy_address: "",
   default_platform_with_proxy:
-    "tiktok, sooplive, pandalive, winktv, flextv, popkontv, twitch, liveme, showroom, chzzk, shopee, shp, youtu, youtube, lang",
+    "tiktok, twitch, youtube, sooplive, chzzk, twitcasting, showroom, 17live",
   execute_custom_script: false,
   custom_script_command: "",
   platform_cookies: {},

@@ -51,13 +51,16 @@ pub fn show_once(app: &tauri::AppHandle) {
     if flags.tray_hint_shown {
         return;
     }
-    notify::show(
+    if !notify::show(
         app,
         &Notice {
             title: "录播宝".into(),
             body: "录播宝仍在后台运行，可从托盘退出".into(),
         },
-    );
+    ) {
+        HANDLED.store(false, Ordering::SeqCst);
+        return;
+    }
     flags.tray_hint_shown = true;
     let written = serde_json::to_vec_pretty(&flags)
         .map_err(|error| error.to_string())

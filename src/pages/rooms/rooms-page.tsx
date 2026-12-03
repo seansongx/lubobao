@@ -110,6 +110,14 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
     return [...map.entries()];
   }, [tasks]);
 
+  // 正在筛选某个平台时，如果该平台的任务被全部删除，自动回到「全部平台」，避免下拉框空白。
+  useEffect(() => {
+    if (taskList.tasks === null || view.platform === "all") return;
+    if (!platforms.some(([key]) => key === view.platform)) {
+      onViewChange((current) => (current.platform === "all" ? current : { ...current, platform: "all" }));
+    }
+  }, [taskList.tasks, view.platform, platforms, onViewChange]);
+
   const visible = useMemo(
     () =>
       tasks.filter(
@@ -414,6 +422,7 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
           onEdit={openEdit}
           onDelete={openDelete}
           onShowActivity={onShowActivity}
+          onNavigate={onNavigate}
         />
       )}
 
@@ -422,6 +431,7 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
         open={adding.open}
         onOpenChange={(open) => setAdding((current) => ({ ...current, open }))}
         onShowTask={showTask}
+        onNavigate={onNavigate}
       />
       {editingTask && (
         <EditTaskDialog

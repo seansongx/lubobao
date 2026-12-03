@@ -15,7 +15,11 @@ export async function setMonitoring(ids: TaskId[], enabled: boolean): Promise<bo
   const action = enabled ? "开始监控" : "暂停监控";
   try {
     const result = await api.setMonitoring(ids, enabled);
-    toast.success(`已${action} ${result.length} 个任务`);
+    if (result.length === 0) {
+      toast.info(enabled ? "所选任务均已处于监控状态" : "所选任务均已暂停监控");
+    } else {
+      toast.success(`已${action} ${result.length} 个任务`);
+    }
     return true;
   } catch (error) {
     reportError(action, error);

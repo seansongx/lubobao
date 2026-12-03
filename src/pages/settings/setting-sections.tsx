@@ -179,14 +179,14 @@ export function RecordSection({ ctx }: SectionProps) {
       />
       <SwitchField
         label="录制完成后转为 MP4"
-        description="录制结束后逐个转成同名 MP4，只换封装不重新编码；转换失败时保留 原文件"
+        description="录制结束后逐个转成同名 MP4，只换封装不重新编码；转换失败时保留原文件"
         checked={settings.convert_to_mp4}
         error={ctx.errors.convert_to_mp4}
         onChange={(value) => bind(ctx, "convert_to_mp4").save(value)}
       />
       <SwitchField
         label="转换后删除原文件"
-        description="只在转换成功后删除 原文件"
+        description="只在转换成功后删除原文件"
         checked={settings.delete_original}
         disabled={!settings.convert_to_mp4}
         error={ctx.errors.delete_original}
@@ -384,7 +384,7 @@ function normalizePlatforms(value: string) {
   return [...new Set(splitPlatforms(value))].join(", ");
 }
 
-const supportedPlatforms: { key: Platform; name: string }[] = [
+const domesticPlatforms: { key: Platform; name: string }[] = [
   { key: "douyin", name: "抖音" },
   { key: "kuaishou", name: "快手" },
   { key: "bilibili", name: "B站" },
@@ -402,6 +402,9 @@ const supportedPlatforms: { key: Platform; name: string }[] = [
   { key: "baidu", name: "百度" },
   { key: "zhihu", name: "知乎" },
   { key: "maoerfm", name: "猫耳FM" },
+];
+
+const overseasPlatforms: { key: Platform; name: string }[] = [
   { key: "tiktok", name: "TikTok" },
   { key: "twitch", name: "Twitch" },
   { key: "youtube", name: "YouTube" },
@@ -411,6 +414,8 @@ const supportedPlatforms: { key: Platform; name: string }[] = [
   { key: "showroom", name: "ShowRoom" },
   { key: "17live", name: "17Live" },
 ];
+
+const supportedPlatforms: { key: Platform; name: string }[] = [...domesticPlatforms, ...overseasPlatforms];
 
 export function NetworkSection({ ctx }: SectionProps) {
   const { settings } = ctx;
@@ -427,6 +432,33 @@ export function NetworkSection({ ctx }: SectionProps) {
       return { default_platform_with_proxy: next.join(", ") };
     });
   };
+
+  const applyPreset = (keys: readonly Platform[]) => {
+    void ctx.save({ default_platform_with_proxy: keys.join(", ") });
+  };
+
+  const renderGroup = (title: string, items: readonly { key: Platform; name: string }[]) => (
+    <div className="space-y-1.5">
+      <div className="text-xs text-muted-foreground">{title}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((platform) => {
+          const on = listed.includes(platform.key);
+          return (
+            <Toggle
+              key={platform.key}
+              variant="outline"
+              size="sm"
+              pressed={on}
+              disabled={!settings.enable_proxy}
+              onPressedChange={() => toggle(platform.key)}
+            >
+              {platform.name}
+            </Toggle>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   return (
     <SettingsCard
@@ -445,7 +477,7 @@ export function NetworkSection({ ctx }: SectionProps) {
         label="代理地址"
         description={
           /^socks/i.test(settings.proxy_address ?? "")
-            ? "当前是 SOCKS 代理：只用于检测开播和 FLV 直接下载，FFmpeg 录制时不走代理，TikTok、Twitch、YouTube、SOOP、CHZZK、ShowRoom 在中国大陆会录制失败。Clash 等代理软件的混合端口也支持 HTTP，可改填 http:// 地址"
+            ? "当前是 SOCKS 代理：只用于检测开播和 FLV 直接下载，FFmpeg 录制时不走代理，海外平台在中国大陆会录制失败。Clash 等代理软件的混合端口也支持 HTTP，可改填 http:// 地址"
             : "例如 http://127.0.0.1:7890"
         }
         placeholder="http://127.0.0.1:7890"
@@ -458,7 +490,7 @@ export function NetworkSection({ ctx }: SectionProps) {
       />
       <TextField
         label="走代理的平台"
-        description="用逗号分隔的平台标识。抖音、快手、B站、虎牙、斗鱼、小红书、YY、网易CC、微博、AcFun、花椒、映客、酷狗、六间房、百度、知乎、猫耳FM是国内平台，通常不需要代理；TikTok、Twitch、YouTube、SOOP、CHZZK、ShowRoom 在中国大陆要走代理。"
+        description="用逗号分隔的平台标识，也可直接点选下方平台切换。按下状态表示走代理，未按下表示直连。"
         value={platformList}
         disabled={!settings.enable_proxy}
         error={platforms.error}
@@ -467,26 +499,42 @@ export function NetworkSection({ ctx }: SectionProps) {
         normalize={normalizePlatforms}
         onError={platforms.onError}
         onCommit={platforms.save}
-      >
-        <div className="flex shrink-0 flex-col gap-1.5">
-          {supportedPlatforms.map((platform) => {
-            const on = listed.includes(platform.key);
-            return (
-              <Toggle
-                key={platform.key}
+        footer={
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
                 variant="outline"
                 size="sm"
-                pressed={on}
                 disabled={!settings.enable_proxy}
-                onPressedChange={() => toggle(platform.key)}
+                onClick={() => applyPreset(overseasPlatforms.map((item) => item.key))}
               >
-                {platform.name}
-                {on ? "：走代理" : "：直连"}
-              </Toggle>
-            );
-          })}
-        </div>
-      </TextField>
+                仅海外平台（推荐）
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!settings.enable_proxy}
+                onClick={() => applyPreset(supportedPlatforms.map((item) => item.key))}
+              >
+                全选
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!settings.enable_proxy}
+                onClick={() => applyPreset([])}
+              >
+                清空
+              </Button>
+            </div>
+            {renderGroup("海外平台", overseasPlatforms)}
+            {renderGroup("国内平台", domesticPlatforms)}
+          </div>
+        }
+      />
     </SettingsCard>
   );
 }

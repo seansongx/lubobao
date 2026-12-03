@@ -871,14 +871,14 @@ async fn recording_failures_need_attention_and_do_not_restart() {
     let (id, url) = h.add("1012", Reply::Live, false);
     h.start();
     until(SHORT, "开始录制", || h.engine.starts() == 1).await;
-    h.engine.end(0, EndReason::DiskFull);
+    h.engine.end(0, EndReason::FfmpegFailed);
     until(SHORT, "失败", || {
         matches!(h.task(id).record, RecordState::Failed { .. })
     })
     .await;
     let task = h.task(id);
     assert_eq!(task.display, DisplayStatus::NeedsAction);
-    assert_eq!(task.display_reason.as_deref(), Some("磁盘空间不足"));
+    assert_eq!(task.display_reason.as_deref(), Some("FFmpeg 异常退出"));
     until(INTERVAL + SHORT, "照常检测", || {
         h.source.calls(&url).len() == 2
     })
@@ -890,6 +890,28 @@ async fn recording_failures_need_attention_and_do_not_restart() {
     h.tasks.set_monitoring(&[id], false).unwrap();
     h.tasks.set_monitoring(&[id], true).unwrap();
     until(SHORT, "恢复录制", || h.engine.starts() == 2).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn disk_full_recovers_automatically_when_space_returns() {
+    let h = harness();
+    let (id, url) = h.add("1012b", Reply::Live, false);
+    h.start();
+    until(SHORT, "开始录制", || h.engine.starts() == 1).await;
+    h.engine.end(0, EndReason::DiskFull);
+    until(SHORT, "磁盘空间不足", || {
+        matches!(h.task(id).record, RecordState::Failed { .. })
+    })
+    .await;
+    let task = h.task(id);
+    assert_eq!(task.display, DisplayStatus::NeedsAction);
+    assert_eq!(task.display_reason.as_deref(), Some("磁盘空间不足"));
+
+    // 下一轮检测时保存目录磁盘剩余空间高于阈值，自动清除失败态并恢复录制。
+    until(INTERVAL + SHORT, "磁盘恢复后自动续录", || {
+        h.source.calls(&url).len() >= 2 && h.engine.starts() == 2
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]

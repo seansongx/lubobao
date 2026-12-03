@@ -34,6 +34,10 @@ export default function App() {
   const [visited, setVisited] = useState<ReadonlySet<PageId>>(() => new Set<PageId>(["rooms"]));
 
   const navigate = useCallback<Navigate>((target, options) => {
+    // 离开页面前先让当前输入框失焦，确保设置页等自动保存草稿不会在 macOS 上丢失。
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     if (options?.taskId !== undefined) {
       const taskId = options.taskId;
       setTaskFocus((previous) => ({ taskId, seq: (previous?.seq ?? 0) + 1 }));
@@ -93,7 +97,7 @@ export default function App() {
                 </PageSlot>
               ))}
           </main>
-          <StatusBar />
+          <StatusBar tasks={taskList.tasks ?? []} />
         </div>
       </div>
       <SelectionMenu />

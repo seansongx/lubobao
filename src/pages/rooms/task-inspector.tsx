@@ -1,6 +1,7 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { Circle, ExternalLink, FolderOpen, Loader2, Pause, Pencil, Play, Square, Trash2, X } from "lucide-react";
 
+import type { Navigate } from "@/components/navigation";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { withShortcut } from "@/lib/platform";
@@ -10,6 +11,7 @@ import { AnchorAvatar, PlatformTag } from "@/pages/rooms/anchor";
 import {
   describeLive,
   describeRecord,
+  fixActionForError,
   formatBitrate,
   formatBytes,
   formatClock,
@@ -142,10 +144,11 @@ interface TaskInspectorProps {
   onDelete: (tasks: TaskSnapshot[]) => void;
   /** 跳到动态页，只看这个任务。 */
   onShowActivity?: (id: TaskId) => void;
+  onNavigate?: Navigate;
 }
 
 /** 回调由页面用 useCallback 固定，只有当前任务的快照变化时才重渲染。 */
-export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit, onDelete, onShowActivity }: TaskInspectorProps) {
+export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit, onDelete, onShowActivity, onNavigate }: TaskInspectorProps) {
   const { entries: activity, failed: activityFailed } = useTaskActivity(task.id);
   const [busy, setBusy] = useState<"stop" | "start" | "monitor" | null>(null);
   const recording = isRecordingActive(task.record);
@@ -192,15 +195,35 @@ export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit
           <TaskStatus task={task} />
         </div>
 
-        {task.displayReason && (
-          // 后端给出原因时一律显示：需处理、重试中，以及手动停止后仍在播等情况。
-          <Notice
-            tone={task.display === "needsAction" ? "error" : task.display === "retrying" ? "warning" : "info"}
-            title={task.display === "needsAction" ? "需要处理" : task.display === "retrying" ? "正在重试" : "说明"}
-          >
-            {task.displayReason}
-          </Notice>
-        )}
+        {task.displayReason && (() => {
+          const fix = onNavigate
+            ? fixActionForError(task.live.state === "checkFailed" ? task.live.kind : undefined) ??
+              (task.record.state === "failed" && task.record.reason.includes("磁盘空间")
+                ? { label: "检查录制设置", group: "record" as const }
+                : null)
+            : null;
+          return (
+            // 后端给出原因时一律显示：需处理、重试中，以及手动停止后仍在播等情况。
+            <Notice
+              tone={task.display === "needsAction" ? "error" : task.display === "retrying" ? "warning" : "info"}
+              title={task.display === "needsAction" ? "需要处理" : task.display === "retrying" ? "正在重试" : "说明"}
+              actions={
+                fix && onNavigate ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => onNavigate("settings", { settingsGroup: fix.group })}
+                  >
+                    {fix.label}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {task.displayReason}
+            </Notice>
+          );
+        })()}
 
         <Section title="状态">
           <div className="grid grid-cols-3 gap-1.5">

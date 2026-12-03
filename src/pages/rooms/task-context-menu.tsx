@@ -70,23 +70,29 @@ function TaskMenuItems({
   onEdit: (id: TaskId) => void;
   onDelete: (tasks: TaskSnapshot[]) => void;
 }) {
+  const [busy, setBusy] = useState(false);
   const recording = isRecordingActive(task.record);
   const paused = task.monitoring === "paused";
+  const run = (action: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    void action().finally(() => setBusy(false));
+  };
   return (
     <>
       {recording && (
-        <ContextMenuItem disabled={task.record.state === "finishing"} onSelect={() => void stopRecording(task)}>
+        <ContextMenuItem disabled={busy || task.record.state === "finishing"} onSelect={() => run(() => stopRecording(task))}>
           <Square aria-hidden />
           {task.record.state === "finishing" ? "正在收尾…" : "停止录制"}
         </ContextMenuItem>
       )}
       {canRestartRecording(task) && (
-        <ContextMenuItem onSelect={() => void startRecording(task)}>
+        <ContextMenuItem disabled={busy} onSelect={() => run(() => startRecording(task))}>
           <Circle aria-hidden />
           重新开始录制
         </ContextMenuItem>
       )}
-      <ContextMenuItem onSelect={() => void setMonitoring([task.id], paused)}>
+      <ContextMenuItem disabled={busy} onSelect={() => run(() => setMonitoring([task.id], paused))}>
         {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
         {paused ? "恢复监控" : "暂停监控"}
       </ContextMenuItem>

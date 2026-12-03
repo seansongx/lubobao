@@ -65,6 +65,7 @@ impl TrayAction {
 pub struct TrayState {
     /// 由「全部暂停」暂停、等「全部恢复」恢复的任务。
     paused_by_tray: Mutex<Vec<TaskId>>,
+    pause_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     resume_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     /// 最近一次设置的提示文字。托盘对象不提供读取接口，记在这里供调试命令查看。
     tooltip: Mutex<String>,
@@ -139,26 +140,25 @@ fn appindicator_available() -> bool {
         })
 }
 
-/// 任务变为监控中（任意线程）：不再算作「全部暂停」暂停的任务。全部移除后把「全部恢复」
-/// 置灰（菜单在主线程上更新）。
+/// 任务变为监控中（任意线程）：不再算作「全部暂停」暂停的任务，并同步托盘菜单启用状态。
 pub fn on_task_enabled(app: &tauri::AppHandle, id: TaskId) {
-    let Some(state) = app.try_state::<TrayState>() else {
-        return;
-    };
-    let removed = {
-        let mut paused = lock(&state.paused_by_tray);
-        let before = paused.len();
-        paused.retain(|task| *task != id);
-        paused.len() != before
-    };
-    if removed {
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(state) = handle.try_state::<TrayState>() {
-                refresh_resume_item(&state);
-            }
-        });
+    if let Some(state) = app.try_state::<TrayState>() {
+        lock(&state.paused_by_tray).retain(|task| *task != id);
     }
+    refresh_menu_items(app);
+}
+
+/// 任务变为暂停（任意线程）：同步「全部暂停监控」启用状态。
+pub fn on_task_paused(app: &tauri::AppHandle) {
+    refresh_menu_items(app);
+}
+
+/// 任务被删除（任意线程）：从 `paused_by_tray` 移除并同步托盘菜单启用状态。
+pub fn on_tasks_removed(app: &tauri::AppHandle, ids: &[TaskId]) {
+    if let Some(state) = app.try_state::<TrayState>() {
+        lock(&state.paused_by_tray).retain(|task| !ids.contains(task));
+    }
+    refresh_menu_items(app);
 }
 
 /// 「全部暂停」要暂停的任务：当前在监控的。
@@ -193,13 +193,23 @@ pub fn create(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let has_enabled = app
+        .try_state::<Arc<TaskManager>>()
+        .is_some_and(|tasks| !pause_targets(&task_monitoring(&tasks)).is_empty());
+    let pause = MenuItem::with_id(
+        app,
+        MENU_PAUSE_ALL,
+        "全部暂停监控",
+        has_enabled,
+        None::<&str>,
+    )?;
     let resume = MenuItem::with_id(app, MENU_RESUME_ALL, "全部恢复监控", false, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, MENU_SHOW, "显示窗口", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, MENU_PAUSE_ALL, "全部暂停监控", true, None::<&str>)?,
+            &pause,
             &resume,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?,
@@ -235,6 +245,7 @@ fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let _ = tray;
     if let Some(state) = app.try_state::<TrayState>() {
+        *lock(&state.pause_item) = Some(pause);
         *lock(&state.resume_item) = Some(resume);
         *lock(&state.tooltip) = tooltip;
         state.available.store(true, Ordering::SeqCst);
@@ -315,7 +326,7 @@ fn pause_all(app: &tauri::AppHandle) {
                 }
             }
             drop(paused);
-            refresh_resume_item(&state);
+            refresh_menu_items(app);
         }
         Err(error) => log::error!("录播宝托盘暂停监控失败：{}", error.message),
     }
@@ -334,17 +345,29 @@ fn resume_all(app: &tauri::AppHandle) {
     match tasks.set_monitoring(&ids, true) {
         Ok(_) => {
             lock(&state.paused_by_tray).clear();
-            refresh_resume_item(&state);
+            refresh_menu_items(app);
         }
         Err(error) => log::error!("录播宝托盘恢复监控失败：{}", error.message),
     }
 }
 
-fn refresh_resume_item(state: &TrayState) {
-    let enabled = !lock(&state.paused_by_tray).is_empty();
-    if let Some(item) = lock(&state.resume_item).as_ref() {
-        let _ = item.set_enabled(enabled);
-    }
+/// 在主线程上统一更新托盘「全部暂停监控」和「全部恢复监控」菜单项的可用状态。
+fn refresh_menu_items(app: &tauri::AppHandle) {
+    let can_pause = app
+        .try_state::<Arc<TaskManager>>()
+        .is_some_and(|tasks| !pause_targets(&task_monitoring(&tasks)).is_empty());
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(state) = handle.try_state::<TrayState>() {
+            let can_resume = !lock(&state.paused_by_tray).is_empty();
+            if let Some(item) = lock(&state.pause_item).as_ref() {
+                let _ = item.set_enabled(can_pause);
+            }
+            if let Some(item) = lock(&state.resume_item).as_ref() {
+                let _ = item.set_enabled(can_resume);
+            }
+        }
+    });
 }
 
 /// 确认框里点「全部暂停」。在阻塞线程里执行，完成后才返回。

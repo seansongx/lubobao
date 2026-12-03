@@ -89,10 +89,22 @@ interface FieldRowProps {
   disabled?: boolean;
   /** 控件较宽时放到标签下方。 */
   stacked?: boolean;
+  /** 控件下方的补充交互区（例如平台快捷开关）。 */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
-export function FieldRow({ label, description, htmlFor, error, errorId, disabled, stacked, children }: FieldRowProps) {
+export function FieldRow({
+  label,
+  description,
+  htmlFor,
+  error,
+  errorId,
+  disabled,
+  stacked,
+  footer,
+  children,
+}: FieldRowProps) {
   return (
     <div
       className={cn(
@@ -109,6 +121,7 @@ export function FieldRow({ label, description, htmlFor, error, errorId, disabled
         </div>
         <div className={cn("flex min-w-0 items-center gap-2", stacked ? "w-full" : "shrink-0")}>{children}</div>
       </div>
+      {footer ? <div className="mt-2.5">{footer}</div> : null}
       {error ? (
         <p id={errorId} role="alert" className="m-0 mt-1.5 text-xs text-destructive">
           {error}
@@ -338,6 +351,7 @@ interface TextFieldProps {
   normalize?: (value: string) => string;
   onCommit: (value: string) => void;
   onError: (message: string | null) => void;
+  footer?: ReactNode;
   children?: ReactNode;
 }
 
@@ -355,6 +369,7 @@ export function TextField({
   normalize = (text) => text.trim(),
   onCommit,
   onError,
+  footer,
   children,
 }: TextFieldProps) {
   const id = useId();
@@ -376,6 +391,7 @@ export function TextField({
       errorId={`${id}-error`}
       disabled={disabled}
       stacked={stacked}
+      footer={footer}
     >
       {multiline ? (
         <Textarea

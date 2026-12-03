@@ -249,10 +249,10 @@ fn ensure_permission(app: &tauri::AppHandle) -> bool {
     }
 }
 
-/// 发一条系统通知。没有授权或发送失败时只记日志。
-pub fn show(app: &tauri::AppHandle, notice: &Notice) {
+/// 发一条系统通知。返回是否成功发送；没有授权或发送失败时记日志并返回 `false`。
+pub fn show(app: &tauri::AppHandle, notice: &Notice) -> bool {
     if !ensure_permission(app) {
-        return;
+        return false;
     }
     if let Err(error) = app
         .notification()
@@ -262,7 +262,9 @@ pub fn show(app: &tauri::AppHandle, notice: &Notice) {
         .show()
     {
         log::warn!("录播宝发送系统通知失败：{error}");
+        return false;
     }
+    true
 }
 
 #[cfg(test)]

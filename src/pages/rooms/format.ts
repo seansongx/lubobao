@@ -152,9 +152,30 @@ export function describeRecord(task: TaskSnapshot): { value: string; reason: str
 }
 
 export interface ErrorView {
+  kind?: CommandErrorKind;
   title: string;
   advice: string;
   message: string;
+}
+
+export interface ErrorFixTarget {
+  label: string;
+  group: "accounts" | "network" | "components" | "record";
+}
+
+/** 针对可由设置解决的错误，返回快捷跳转目标。 */
+export function fixActionForError(kind?: CommandErrorKind | string): ErrorFixTarget | null {
+  switch (kind) {
+    case "auth_required":
+      return { label: "去填写 Cookie", group: "accounts" };
+    case "network":
+    case "config":
+      return { label: "检查网络与代理", group: "network" };
+    case "preparing":
+      return { label: "查看组件状态", group: "components" };
+    default:
+      return null;
+  }
 }
 
 const errorAdvice: Record<CommandErrorKind, { title: string; advice: string }> = {
@@ -176,7 +197,7 @@ const errorAdvice: Record<CommandErrorKind, { title: string; advice: string }> =
 export function describeError(error: unknown): ErrorView {
   if (isCommandError(error)) {
     const view = errorAdvice[error.kind] ?? { title: "操作失败", advice: "" };
-    return { ...view, message: error.message };
+    return { ...view, kind: error.kind, message: error.message };
   }
   return { title: "操作失败", advice: "", message: error instanceof Error ? error.message : String(error) };
 }

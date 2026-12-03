@@ -30,6 +30,8 @@ export interface SettingsController {
   save(update: SettingsUpdate, options?: SaveOptions): Promise<SaveResult>;
   /** 前端校验的错误，传 null 清除。 */
   setError(key: SettingKey, message: string | null): void;
+  /** 清除所有字段错误（切换设置分组时调用，避免重新挂载后残留旧错误）。 */
+  clearErrors(): void;
   /** 把若干项恢复为后端默认值。 */
   reset(keys: readonly SettingKey[]): Promise<SaveResult>;
   /** 每次恢复默认值后加一，用作分组的 key，丢弃输入框里未保存的草稿。 */
@@ -139,6 +141,10 @@ export function useSettings() {
     return () => window.removeEventListener(SETTINGS_CHANGED_EVENT, refresh);
   }, [refresh]);
 
+  const clearErrors = useCallback(() => {
+    setErrors((current) => (Object.keys(current).length === 0 ? current : {}));
+  }, []);
+
   const setError = useCallback((key: SettingKey, message: string | null) => {
     setErrors((current) => {
       if ((current[key] ?? null) === message) return current;
@@ -213,6 +219,8 @@ export function useSettings() {
     [save, setError],
   );
 
-  const controller: SettingsController | null = settings ? { settings, errors, save, setError, reset, revision } : null;
+  const controller: SettingsController | null = settings
+    ? { settings, errors, save, setError, clearErrors, reset, revision }
+    : null;
   return { controller, loadError, reload: load, refresh, loadId };
 }

@@ -6,9 +6,10 @@ import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatBytes } from "@/components/format";
 import { useDiskSpace } from "@/components/use-library-space";
-import { api, type FfmpegStatus } from "@/lib/api";
-import { useFfmpegStatus, useSchedulerStatus, useTasks } from "@/lib/use-backend";
+import { api, SETTINGS_CHANGED_EVENT, type FfmpegStatus, type TaskSnapshot } from "@/lib/api";
+import { useFfmpegStatus, useSchedulerStatus } from "@/lib/use-backend";
 import { cn } from "@/lib/utils";
+import { formatBitrate, isRecordingActive } from "@/pages/rooms/format";
 
 interface StatusItemProps {
   hint: ReactNode;
@@ -131,13 +132,36 @@ function FfmpegItem() {
   );
 }
 
-/** 剩余空间低于这个值时用琥珀色提醒（与录制引擎默认磁盘阈值 2 GB 同量级，留出余量）。 */
-const LOW_DISK_BYTES = 5 * 1024 ** 3;
+/** 默认最低提醒线：剩余空间低于 max(5 GB, 用户停止阈值 × 1.5) 时用琥珀色提醒。 */
+const MIN_LOW_DISK_BYTES = 5 * 1024 ** 3;
 
 function DiskItem() {
   const { space: stats, failed } = useDiskSpace();
+  const [thresholdGb, setThresholdGb] = useState(2);
+
+  useEffect(() => {
+    let alive = true;
+    const sync = () => {
+      api
+        .getSettings()
+        .then((settings) => {
+          if (alive && Number.isFinite(settings.recording_space_threshold)) {
+            setThresholdGb(settings.recording_space_threshold);
+          }
+        })
+        .catch(() => {});
+    };
+    sync();
+    window.addEventListener(SETTINGS_CHANGED_EVENT, sync);
+    return () => {
+      alive = false;
+      window.removeEventListener(SETTINGS_CHANGED_EVENT, sync);
+    };
+  }, []);
+
+  const lowThresholdBytes = Math.max(MIN_LOW_DISK_BYTES, thresholdGb * 1.5 * 1024 ** 3);
   const available = stats?.availableBytes ?? null;
-  const low = available !== null && available < LOW_DISK_BYTES;
+  const low = available !== null && available < lowThresholdBytes;
   const hint = !stats
     ? failed
       ? "无法读取磁盘空间"
@@ -148,7 +172,7 @@ function DiskItem() {
           `保存目录 ${stats.root} 所在磁盘剩余 ${formatBytes(available)}`,
           stats.totalBytes !== null && `，共 ${formatBytes(stats.totalBytes)}`,
           !stats.rootExists && "。保存目录不存在，显示的是上级目录所在磁盘",
-          low && "。剩余空间不足，录制可能会停止",
+          low && `。剩余空间接近停止阈值（${thresholdGb} GB），录制可能会停止`,
         ]
           .filter(Boolean)
           .join("");
@@ -192,26 +216,25 @@ function NextCheckItem() {
   );
 }
 
-export function StatusBar() {
-  const tasks = useTasks();
-  const recording = tasks.filter((task) => task.display === "recording");
+export function StatusBar({ tasks }: { tasks: readonly TaskSnapshot[] }) {
+  const recordingCount = tasks.filter((task) => isRecordingActive(task.record)).length;
   const bitrateKbps = tasks.reduce(
     (sum, task) => sum + (task.record.state === "recording" ? task.record.bitrateKbps : 0),
     0,
   );
 
   return (
-    <footer className="flex h-6 shrink-0 items-center gap-3 border-t bg-statusbar px-3 text-(length:--text-small) text-muted-foreground">
+    <footer className="flex h-6 shrink-0 items-center gap-3 overflow-hidden border-t bg-statusbar px-3 text-(length:--text-small) text-muted-foreground">
       <FfmpegItem />
       <Separator orientation="vertical" />
       <StatusItem hint="正在录制的任务数">
         <span className="size-[7px] rounded-full bg-status-recording" aria-hidden />
-        录制中 <span className="tabular-nums">{recording.length}</span>
+        录制中 <span className="tabular-nums">{recordingCount}</span>
       </StatusItem>
       <Separator orientation="vertical" />
       <StatusItem hint="所有录制任务的总码率">
         <Wifi className="size-3.5" aria-hidden />
-        <span className="tabular-nums">{(bitrateKbps / 1000).toFixed(1)} Mbps</span>
+        <span className="tabular-nums">{bitrateKbps > 0 ? formatBitrate(bitrateKbps) : "—"}</span>
       </StatusItem>
       <Separator orientation="vertical" />
       <DiskItem />

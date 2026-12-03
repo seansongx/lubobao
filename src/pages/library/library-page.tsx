@@ -49,6 +49,7 @@ import {
   type LibraryListing,
   type UsageSnapshot,
 } from "@/lib/api";
+import { isEditable } from "@/lib/native-behavior";
 import { cn } from "@/lib/utils";
 
 interface LibraryPageProps {
@@ -171,9 +172,19 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   };
 
   // 回到录像库：后台重新读取当前目录，读完前继续显示旧列表，不转圈、不清空；
-  // 当前目录已被删除时回到上一级并提示。
+  // 根目录失效后去设置修改保存目录再切回时，也自动重新加载；当前目录已被删除时回到上一级并提示。
   useOnPageActivate(() => {
-    if (load.state !== "ready") return;
+    if (load.state === "loading") return;
+    if (load.state === "error") {
+      if (isRootError(load.error, path)) {
+        if (path) setPath("");
+        else fetchListing("");
+      } else {
+        fetchListing(path);
+      }
+      refreshUsage();
+      return;
+    }
     const target = path;
     const id = ++request.current;
     api.listLibrary(target).then(
@@ -192,6 +203,21 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
       },
     );
   });
+
+  // 页面激活且处于子目录时，即使当前目录为空（不渲染 listbox）也支持 Backspace 返回上级。
+  useEffect(() => {
+    if (!active || !path) return;
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Backspace" || event.defaultPrevented) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isEditable(event.target)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      event.preventDefault();
+      go(parentOf(path));
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [active, path]);
 
   const listing = load.state === "ready" ? load.listing : load.state === "loading" ? load.previous : null;
   const rows = useMemo(() => buildRows(listing?.entries ?? []), [listing]);
@@ -614,7 +640,7 @@ function EntryRow({ entry, nested, style, selected, onSelect, onActivate, onReve
         ) : (
           <FileVideo className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         )}
-        <span className="truncate">{entry.name}</span>
+        <span className="truncate" title={entry.name}>{entry.name}</span>
         {entry.segment !== null && nested && (
           <span className="shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
             第 {entry.segment + 1} 段

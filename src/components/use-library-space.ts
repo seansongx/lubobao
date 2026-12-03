@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { api, type DiskSpace, type UsageSnapshot } from "@/lib/api";
+import { api, SETTINGS_CHANGED_EVENT, type DiskSpace, type UsageSnapshot } from "@/lib/api";
 
 export const DISK_SPACE_INTERVAL_MS = 60_000;
 const USAGE_POLL_MS = 2_000;
@@ -44,12 +44,14 @@ function subscribeDisk(listener: () => void) {
     refreshDiskSpace();
     diskTimer = setInterval(refreshDiskSpace, DISK_SPACE_INTERVAL_MS);
     window.addEventListener("focus", refreshDiskSpace);
+    window.addEventListener(SETTINGS_CHANGED_EVENT, refreshDiskSpace);
   }
   return () => {
     diskListeners.delete(listener);
     if (diskListeners.size === 0) {
       clearInterval(diskTimer);
       window.removeEventListener("focus", refreshDiskSpace);
+      window.removeEventListener(SETTINGS_CHANGED_EVENT, refreshDiskSpace);
     }
   };
 }

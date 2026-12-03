@@ -39,13 +39,14 @@ export function EditTaskDialog({ task, open, onOpenChange }: EditTaskDialogProps
 
   const current = task;
 
+  const urlLocked = isRecordingActive(current.record);
   const changes: UpdateTaskInput = { id: current.id };
-  if (url.trim() !== current.url) changes.url = url.trim();
+  if (!urlLocked && url.trim() !== current.url) changes.url = url.trim();
   if (quality !== current.quality) changes.quality = quality;
   if (notifyOnly !== current.notifyOnly) changes.notifyOnly = notifyOnly;
   if (note !== current.note) changes.note = note;
   const dirty = Object.keys(changes).length > 1;
-  const urlLocked = isRecordingActive(current.record);
+  const recordingOptionChanged = urlLocked && (quality !== current.quality || notifyOnly !== current.notifyOnly);
 
   async function save(force: boolean) {
     if (!dirty || saving) return;
@@ -97,10 +98,10 @@ export function EditTaskDialog({ task, open, onOpenChange }: EditTaskDialogProps
               }}
               spellCheck={false}
               autoComplete="off"
-              readOnly={saving}
+              readOnly={saving || urlLocked}
             />
             {urlLocked && (
-              <p className="m-0 text-xs text-muted-foreground">正在录制，修改链接会被拒绝；停止录制后再修改。</p>
+              <p className="m-0 text-xs text-muted-foreground">正在录制，链接暂不可修改；停止录制后再修改。</p>
             )}
           </div>
 
@@ -111,6 +112,11 @@ export function EditTaskDialog({ task, open, onOpenChange }: EditTaskDialogProps
             onNotifyOnlyChange={setNotifyOnly}
             disabled={saving}
           />
+          {recordingOptionChanged && (
+            <p className="m-0 -mt-2 text-xs text-muted-foreground">
+              当前正在录制，画质和仅通知修改不会中断当前录制，将在下次开播时生效。
+            </p>
+          )}
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${id}-note`}>备注</Label>
@@ -125,7 +131,8 @@ export function EditTaskDialog({ task, open, onOpenChange }: EditTaskDialogProps
 
           {problem?.kind === "error" && (
             <Notice tone="error" title={problem.error.title}>
-              {problem.error.message || problem.error.advice}
+              {problem.error.advice && <span className="block">{problem.error.advice}</span>}
+              {problem.error.message && <span className="mt-0.5 block text-xs">原因：{problem.error.message}</span>}
             </Notice>
           )}
           {problem?.kind === "duplicate" && (

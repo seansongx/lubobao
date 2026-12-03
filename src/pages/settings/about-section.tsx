@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ExternalLink, FolderOpen, Loader2Icon, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
-import { checkForUpdates, updateBusy, useUpdateFlow } from "@/components/update-dialog";
+import { checkForUpdates, installReadyUpdate, openUpdateDialog, updateBusy, useUpdateFlow } from "@/components/update-dialog";
 import { Button } from "@/components/ui/button";
 import { api, FEEDBACK_URL, REPO_URL, WEBSITE_URL } from "@/lib/api";
 import { FieldRow, SettingsCard, SwitchField } from "@/pages/settings/fields";
@@ -45,10 +45,21 @@ export function AboutSection({ ctx }: { ctx: SettingsController | null }) {
         </FieldRow>
         <FieldRow label="版本" description="新版本从 xiaofany.com 下载，安装前校验签名">
           <span className="tabular-nums">{version ?? "读取中…"}</span>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void checkForUpdates({ manual: true })}>
-            {flow.step === "checking" ? <Loader2Icon className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
-            {flow.step === "checking" ? "正在检查…" : flow.step === "downloading" ? "正在下载…" : "检查更新"}
-          </Button>
+          {flow.step === "ready" ? (
+            <Button type="button" size="sm" onClick={() => void installReadyUpdate()}>
+              安装 v{flow.update.version}
+            </Button>
+          ) : flow.step === "downloading" ? (
+            <Button type="button" variant="outline" size="sm" onClick={openUpdateDialog}>
+              <Loader2Icon className="animate-spin" aria-hidden />
+              查看下载进度
+            </Button>
+          ) : (
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void checkForUpdates({ manual: true })}>
+              {flow.step === "checking" ? <Loader2Icon className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+              {flow.step === "checking" ? "正在检查…" : "检查更新"}
+            </Button>
+          )}
         </FieldRow>
         <SwitchField
           label="自动检查更新"

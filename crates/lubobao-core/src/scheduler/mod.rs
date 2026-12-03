@@ -121,6 +121,8 @@ struct Entry {
     failures: u32,
     /// 连续「秒断」的录制次数。
     short_runs: u32,
+    /// 上次录制因磁盘空间不足停止；后续检测到磁盘空间恢复阈值以上时自动恢复录制。
+    disk_full: bool,
 }
 
 /// 一个任务的录制。从决定开始录制起就占位，直到收到 `finished`，保证同一任务同时
@@ -278,6 +280,7 @@ impl Core {
                 checking: false,
                 failures: 0,
                 short_runs: 0,
+                disk_full: false,
             });
             if entry.checking {
                 continue;
@@ -406,7 +409,13 @@ impl Core {
         let mut start = None;
         let mut delay = interval;
         let mut succeeded = true;
-        if let Some(current) = current {
+        if let Some(mut current) = current {
+            // 若上次因磁盘空间不足暂停，先检查当前磁盘是否已清理回阈值以上；已恢复则清掉 Failed 态。
+            if self.try_recover_disk_full(id, &current)
+                && let Some(refreshed) = self.tasks.get(id)
+            {
+                current = refreshed;
+            }
             // 要录制却没有流地址：在写入已开播之前按解析失败处理，让退避生效。
             let result = match result {
                 Ok(info)
@@ -430,6 +439,9 @@ impl Core {
                     }
                 }
                 Ok(_) => {
+                    if let Some(entry) = self.lock().entries.get_mut(&id) {
+                        entry.disk_full = false;
+                    }
                     self.tasks.set_live_state(
                         id,
                         LiveState::Offline {
@@ -522,6 +534,48 @@ impl Core {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default(),
         )
+    }
+
+    /// 磁盘空间不足导致任务进入 `Failed` 后，若磁盘已恢复到阈值以上，自动清除 `Failed` 以恢复录制。
+    fn try_recover_disk_full(&self, id: TaskId, task: &TaskSnapshot) -> bool {
+        let is_disk_full = self
+            .lock()
+            .entries
+            .get(&id)
+            .is_some_and(|entry| entry.disk_full);
+        if !is_disk_full {
+            return false;
+        }
+        if !matches!(task.record, RecordState::Failed { .. }) {
+            if let Some(entry) = self.lock().entries.get_mut(&id) {
+                entry.disk_full = false;
+            }
+            return false;
+        }
+        let settings = self.tasks.settings();
+        let threshold = policy::record_options(&settings).disk_threshold_bytes;
+        let save_dir = settings
+            .get("live_save_path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.default_save_dir());
+        let space = crate::library::disk_space(&save_dir);
+        let recovered = space
+            .available_bytes
+            .is_some_and(|available| available >= threshold);
+        if !recovered {
+            return false;
+        }
+        if let Some(entry) = self.lock().entries.get_mut(&id) {
+            entry.disk_full = false;
+        }
+        if let Err(error) = self.tasks.set_record_state(id, RecordState::Idle) {
+            log::warn!("磁盘空间恢复后重置录制状态失败（任务 {id}）：{error}");
+            return false;
+        }
+        true
     }
 
     async fn start_recording(self: &Arc<Self>, id: TaskId, info: LiveInfo, interval: Duration) {
@@ -802,6 +856,7 @@ impl Core {
             if !state.shutting_down
                 && let Some(entry) = state.entries.get_mut(&id)
             {
+                entry.disk_full = outcome.reason == EndReason::DiskFull;
                 let delay = if outcome.reason.should_recheck() {
                     entry.short_runs = if reserved_at.elapsed() < policy::MIN_VALID_RECORDING {
                         entry.short_runs + 1

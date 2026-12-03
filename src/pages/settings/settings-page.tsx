@@ -91,13 +91,24 @@ export function SettingsPage({ focusGroup }: SettingsPageProps) {
   const [group, setGroup] = useState<GroupId>(() => focusGroup?.value ?? "record");
   const { controller, loadError, reload, refresh, loadId } = useSettings();
 
+  const selectGroup = (next: GroupId) => {
+    if (next === group) return;
+    // macOS WebKit 点击按钮不会自动把焦点移出输入框，切换分组前先失焦保存草稿。
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    controller?.clearErrors();
+    setGroup(next);
+  };
+
   // 首次挂载时初始分组已经用上，这里处理之后的跳转。
   const handledFocus = useRef(focusGroup?.seq ?? 0);
   useEffect(() => {
     if (!focusGroup || focusGroup.seq === handledFocus.current) return;
     handledFocus.current = focusGroup.seq;
+    controller?.clearErrors();
     setGroup(focusGroup.value);
-  }, [focusGroup]);
+  }, [focusGroup, controller]);
 
   // 回到设置页：静默读取一次，别处改过的设置显示新值，正在编辑的草稿不覆盖。
   useOnPageActivate(refresh);
@@ -132,7 +143,7 @@ export function SettingsPage({ focusGroup }: SettingsPageProps) {
               key={item.id}
               type="button"
               aria-current={group === item.id ? "page" : undefined}
-              onClick={() => setGroup(item.id)}
+              onClick={() => selectGroup(item.id)}
               className={cn(
                 "relative h-[calc(var(--nav-item-h)-8px)] rounded-md px-2 text-left text-(length:--text-ui) outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
                 group === item.id && "bg-accent",

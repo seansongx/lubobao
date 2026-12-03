@@ -189,6 +189,8 @@ pub fn on_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
         TaskEvent::Updated(task) => {
             if task.monitoring == Monitoring::Enabled {
                 tray::on_task_enabled(app, task.id);
+            } else {
+                tray::on_task_paused(app);
             }
             let notice = lock(&desktop.tracker).on_updated(task);
             if let Some(notice) = notice {
@@ -206,7 +208,10 @@ pub fn on_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
                 });
             }
         }
-        TaskEvent::Removed(ids) => lock(&desktop.tracker).on_removed(ids),
+        TaskEvent::Removed(ids) => {
+            tray::on_tasks_removed(app, ids);
+            lock(&desktop.tracker).on_removed(ids);
+        }
         TaskEvent::Activity(entry) => {
             let item = lock(&desktop.tracker).on_activity(entry);
             if let Some(item) = item {
