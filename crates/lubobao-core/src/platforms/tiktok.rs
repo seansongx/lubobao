@@ -502,6 +502,34 @@ impl TiktokAdapter {
             .is_ok()
     }
 
+    async fn resolve_room_info<F, Fut>(
+        page_result: Result<PageRoom, PlatformError>,
+        fetch_api: F,
+    ) -> Result<Value, PlatformError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<String, PlatformError>>,
+    {
+        match page_result {
+            Ok(PageRoom::Found(info)) => Ok(info),
+            // StreamGet's app API answers for users the page leaves out,
+            // tells an unknown user apart, and still works when the web page
+            // returns HTTP 403 or omits SIGI_STATE under anti-bot checks.
+            Ok(PageRoom::Missing) => {
+                let body = fetch_api().await?;
+                parse_api(&body)
+            }
+            Err(page_error @ PlatformError::RateLimited(_)) => match fetch_api().await {
+                Ok(body) => parse_api(&body).map_err(|api_error| match api_error {
+                    PlatformError::InvalidUrl(_) => api_error,
+                    _ => page_error,
+                }),
+                Err(_) => Err(page_error),
+            },
+            Err(error) => Err(error),
+        }
+    }
+
     async fn fetch_inner(
         &self,
         url: &str,
@@ -514,17 +542,15 @@ impl TiktokAdapter {
         let client = self.clients.get(options.proxy.as_deref())?;
         let cookie = user_cookie(options);
 
-        let page = Self::get(&client, &room_url(&unique_id), pc_headers(cookie)?).await?;
-        let info = match parse_page(&page)? {
-            PageRoom::Found(info) => info,
-            // StreamGet's app API answers for users the page leaves out and
-            // tells an unknown user apart.
-            PageRoom::Missing => {
-                let body =
-                    Self::get(&client, &api_url(&unique_id), mobile_headers(cookie)?).await?;
-                parse_api(&body)?
-            }
+        let page_result = match Self::get(&client, &room_url(&unique_id), pc_headers(cookie)?).await
+        {
+            Ok(page) => parse_page(&page),
+            Err(error) => Err(error),
         };
+        let api_headers = mobile_headers(cookie)?;
+        let api = api_url(&unique_id);
+        let info =
+            Self::resolve_room_info(page_result, || Self::get(&client, &api, api_headers)).await?;
         let snapshot = parse_room(&info, &unique_id)?;
 
         let mut reachable = true;
@@ -805,5 +831,45 @@ mod tests {
             api_url("nbcnews"),
             "https://www.tiktok.com/api-live/user/room?aid=1988&app_language=en&os=android&referer=https%3A%2F%2Fwww.tiktok.com%2F&sourceType=54&uniqueId=nbcnews"
         );
+    }
+
+    #[tokio::test]
+    async fn rate_limited_page_falls_back_to_api_and_preserves_errors() {
+        let page_403 = classify_http_status(403, "https://www.tiktok.com/@demo/live");
+        let info = TiktokAdapter::resolve_room_info(Err(page_403), || async {
+            Ok(API_LIVE_MULTI.to_string())
+        })
+        .await
+        .unwrap();
+        assert!(info.get("user").is_some());
+
+        // Unknown user from API still wins over page rate-limit error.
+        let no_sigi = parse_page("<html>captcha</html>");
+        let missing =
+            TiktokAdapter::resolve_room_info(no_sigi, || async { Ok(API_MISSING.to_string()) })
+                .await
+                .unwrap_err();
+        assert_eq!(missing.kind(), "invalid_url");
+
+        // When both page and API fail with rate limit, keep the page error.
+        let page_err = parse_page("<html>captcha</html>");
+        let preserved = TiktokAdapter::resolve_room_info(page_err, || async {
+            Err(PlatformError::RateLimited("api 429".to_string()))
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            preserved.message().contains("没有直播间数据"),
+            "{preserved}"
+        );
+
+        // Region-blocked config error must not fall back to the API.
+        let blocked = parse_page(REGION_BLOCKED);
+        let err = TiktokAdapter::resolve_room_info(blocked, || async {
+            panic!("region block must not call API")
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind(), "config");
     }
 }
