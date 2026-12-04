@@ -146,6 +146,18 @@ fn modified_secs(meta: &fs::Metadata) -> u64 {
         .unwrap_or_default()
 }
 
+/// 给设置 → 组件页展示的 YouTube 工具快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubeToolsSnapshot {
+    pub status: ToolsStatus,
+    pub installed: bool,
+    pub ytdlp_version: Option<String>,
+    pub deno_version: Option<String>,
+    pub ytdlp_path: Option<String>,
+    pub deno_path: Option<String>,
+}
+
 impl ToolsManager {
     pub fn new(root: PathBuf, toolset: Result<Toolset, String>) -> Self {
         Self {
@@ -164,6 +176,43 @@ impl ToolsManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// 返回当前 YouTube 组件的安装状态、版本和路径（不触发下载）。
+    pub fn snapshot(&self) -> YoutubeToolsSnapshot {
+        let mut status = self.status();
+        match &self.toolset {
+            Ok(toolset) => {
+                let installed = self
+                    .ready
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some()
+                    || toolset.tools().iter().all(|tool| self.quick_check(tool));
+                if installed && matches!(status, ToolsStatus::Idle) {
+                    status = ToolsStatus::Ready;
+                }
+                let paths = self.paths(toolset);
+                YoutubeToolsSnapshot {
+                    status,
+                    installed,
+                    ytdlp_version: Some(toolset.ytdlp.version.to_string()),
+                    deno_version: Some(toolset.deno.version.to_string()),
+                    ytdlp_path: installed.then(|| paths.ytdlp.to_string_lossy().into_owned()),
+                    deno_path: installed.then(|| paths.deno.to_string_lossy().into_owned()),
+                }
+            }
+            Err(reason) => YoutubeToolsSnapshot {
+                status: ToolsStatus::Failed {
+                    reason: reason.clone(),
+                },
+                installed: false,
+                ytdlp_version: None,
+                deno_version: None,
+                ytdlp_path: None,
+                deno_path: None,
+            },
+        }
     }
 
     fn set(&self, status: ToolsStatus) {

@@ -83,10 +83,14 @@ fn clear_empty_env() {
 enum Command {
     /// 前台常驻：监控直播间并自动录制，日志输出到终端（stderr）
     Run,
-    /// 添加直播间
+    /// 添加直播间（支持单个链接或用 --file 从文件每行一条批量导入）
     Add {
-        /// 直播间链接，例如 https://live.douyin.com/123456
-        url: String,
+        /// 直播间链接，例如 https://live.douyin.com/123456（与 --file 二选一）
+        #[arg(required_unless_present = "file")]
+        url: Option<String>,
+        /// 从文本文件批量读取链接（每行一条，忽略空行和 # 开头的注释）
+        #[arg(long, value_name = "PATH", conflicts_with = "url")]
+        file: Option<PathBuf>,
         /// 画质：OD（原画）、UHD、HD、SD、LD；缺省用设置 record_quality
         #[arg(long, value_parser = parse_quality)]
         quality: Option<Quality>,
@@ -99,6 +103,9 @@ enum Command {
         /// 与已有任务重复时仍然添加
         #[arg(long)]
         force: bool,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
     },
     /// 编辑直播间设置（修改链接时需先停止录制）
     Edit {
@@ -226,6 +233,8 @@ enum FfmpegAction {
     },
     /// 下载并安装 FFmpeg（已安装时重新检查）
     Install,
+    /// 重新校验本地 FFmpeg 哈希，不一致时自动重新下载
+    Reverify,
 }
 
 fn parse_activity_kinds(values: &[String]) -> Result<Vec<ActivityKind>, String> {
@@ -302,17 +311,22 @@ fn invocation(command: Command) -> Result<Invocation, String> {
         Command::Run => unreachable!("run is handled separately"),
         Command::Add {
             url,
+            file: _,
             quality,
             notify_only,
             note,
             force,
-        } => plain(Request::Add {
-            url,
-            quality,
-            notify_only: notify_only.then_some(true),
-            note,
-            force,
-        }),
+            json,
+        } => Invocation {
+            request: Request::Add {
+                url: url.unwrap_or_default(),
+                quality,
+                notify_only: notify_only.then_some(true),
+                note,
+                force,
+            },
+            json,
+        },
         Command::Edit {
             id,
             url,
@@ -397,6 +411,7 @@ fn invocation(command: Command) -> Result<Invocation, String> {
                 json,
             },
             FfmpegAction::Install => plain(Request::FfmpegInstall),
+            FfmpegAction::Reverify => plain(Request::FfmpegReverify),
         },
         Command::Shutdown => plain(Request::Shutdown),
     })
@@ -433,6 +448,28 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Add {
+        file: Some(path),
+        quality,
+        notify_only,
+        note,
+        force,
+        json,
+        ..
+    } = cli.command
+    {
+        return run_batch_add(
+            &runtime,
+            &dirs,
+            &cli.global,
+            &path,
+            quality,
+            notify_only.then_some(true),
+            note,
+            force,
+            json,
+        );
+    }
     let invocation = match invocation(cli.command) {
         Ok(invocation) => invocation,
         Err(message) => {
@@ -442,6 +479,76 @@ fn main() -> ExitCode {
     };
     let result = runtime.block_on(ops::dispatch(&dirs, &cli.global, &invocation.request));
     output::print(&invocation.request, invocation.json, result)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_batch_add(
+    runtime: &tokio::runtime::Runtime,
+    dirs: &paths::Dirs,
+    global: &GlobalOpts,
+    path: &std::path::Path,
+    quality: Option<Quality>,
+    notify_only: Option<bool>,
+    note: Option<String>,
+    force: bool,
+    json: bool,
+) -> ExitCode {
+    let content = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("错误：无法读取文件 {}：{error}", path.display());
+            return ExitCode::from(2);
+        }
+    };
+    let urls: Vec<String> = content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+    if urls.is_empty() {
+        eprintln!("错误：文件 {} 中没有可导入的链接", path.display());
+        return ExitCode::from(2);
+    }
+    let mut results = Vec::with_capacity(urls.len());
+    let mut failed = 0usize;
+    for url in urls {
+        let request = Request::Add {
+            url: url.clone(),
+            quality,
+            notify_only,
+            note: note.clone(),
+            force,
+        };
+        let result = runtime.block_on(ops::dispatch(dirs, global, &request));
+        if json {
+            match result {
+                Ok(value) => {
+                    results.push(serde_json::json!({ "url": url, "ok": true, "data": value }))
+                }
+                Err(error) => {
+                    failed += 1;
+                    results.push(serde_json::json!({ "url": url, "ok": false, "error": error }));
+                }
+            }
+        } else {
+            let code = output::print(&request, false, result);
+            if code != ExitCode::SUCCESS {
+                failed += 1;
+            }
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&results).unwrap_or_default()
+        );
+    }
+    if failed > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 #[cfg(test)]

@@ -994,6 +994,90 @@ impl TaskManager {
         Ok(self.lock().store.db().clear_activity(task_id)?)
     }
 
+    /// 导出全部设置和直播间列表。`include_cookies` 为 `false` 时清空 `platform_cookies` 避免泄露凭据。
+    pub fn export_backup(&self, include_cookies: bool) -> BackupPayload {
+        let mut settings = self.settings();
+        if !include_cookies {
+            settings.insert("platform_cookies".into(), Value::Object(Map::new()));
+        }
+        let tasks = self
+            .list()
+            .into_iter()
+            .map(|task| BackupTask {
+                url: task.config.url,
+                quality: task.config.quality,
+                notify_only: task.config.notify_only,
+                note: task.config.note,
+            })
+            .collect();
+        BackupPayload {
+            version: 1,
+            exported_at: now_ms(),
+            settings,
+            tasks,
+        }
+    }
+
+    /// 导入备份中的设置与直播间任务：忽略未知设置项，跳过重复直播间。
+    pub async fn import_backup(
+        &self,
+        payload: BackupPayload,
+        import_settings: bool,
+        import_tasks: bool,
+    ) -> CommandResult<ImportBackupResult> {
+        let mut settings_updated = 0usize;
+        if import_settings && !payload.settings.is_empty() {
+            let mut valid = Map::new();
+            for (key, value) in payload.settings {
+                if !self.defaults.contains_key(&key) {
+                    continue;
+                }
+                // 跳过空的 platform_cookies（避免未包含 Cookie 的备份误清现有凭据）。
+                if key == "platform_cookies" && value.as_object().is_some_and(|map| map.is_empty())
+                {
+                    continue;
+                }
+                if settings::validate(&self.defaults, &key, &value).is_ok() {
+                    valid.insert(key, value);
+                }
+            }
+            settings_updated = valid.len();
+            if !valid.is_empty() {
+                self.update_settings(valid)?;
+            }
+        }
+        let mut tasks_added = 0usize;
+        let mut tasks_skipped = 0usize;
+        let mut tasks_failed = Vec::new();
+        if import_tasks {
+            for item in payload.tasks {
+                let url = item.url.trim().to_string();
+                if url.is_empty() {
+                    continue;
+                }
+                let input = AddTaskInput {
+                    url: url.clone(),
+                    quality: Some(item.quality),
+                    notify_only: Some(item.notify_only),
+                    note: (!item.note.trim().is_empty()).then_some(item.note),
+                    force: false,
+                };
+                match self.add_task(input).await {
+                    Ok(TaskMutation::Added { .. }) => tasks_added += 1,
+                    Ok(TaskMutation::Duplicate { .. }) => tasks_skipped += 1,
+                    Ok(TaskMutation::Updated { .. }) => tasks_added += 1,
+                    Err(error) => tasks_failed.push(format!("{url}：{}", error.message)),
+                }
+            }
+        }
+        Ok(ImportBackupResult {
+            settings_updated,
+            tasks_added,
+            tasks_skipped,
+            tasks_failed,
+        })
+    }
+
     // ---- 设置 ----
 
     /// 默认值与用户设置合并后的完整设置。
@@ -1195,6 +1279,40 @@ pub fn open_in(
         Store::open(&db_path).map_err(|error| format!("{error}\n数据库：{}", db_path.display()))?;
     TaskManager::open(store, save_dir, listener)
         .map_err(|error| format!("{}\n数据库：{}", error.message, db_path.display()))
+}
+
+/// 导出备份里的单条任务。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupTask {
+    pub url: String,
+    pub quality: Quality,
+    #[serde(default)]
+    pub notify_only: bool,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// 导出的配置与直播间备份。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPayload {
+    pub version: u32,
+    pub exported_at: i64,
+    #[serde(default)]
+    pub settings: Map<String, Value>,
+    #[serde(default)]
+    pub tasks: Vec<BackupTask>,
+}
+
+/// 导入备份的结果摘要。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportBackupResult {
+    pub settings_updated: usize,
+    pub tasks_added: usize,
+    pub tasks_skipped: usize,
+    pub tasks_failed: Vec<String>,
 }
 
 /// 探测代理连通性，成功时返回往返耗时（毫秒）。

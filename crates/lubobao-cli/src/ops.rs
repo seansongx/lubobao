@@ -148,6 +148,28 @@ async fn ffmpeg_install(source: &FfmpegSource) -> Result<Value, Failure> {
     }
 }
 
+async fn ffmpeg_reverify(source: &FfmpegSource) -> Result<Value, Failure> {
+    match source {
+        FfmpegSource::Managed(manager) => {
+            let status = manager.reverify().await;
+            if let FfmpegStatus::Failed { reason, .. } = &status {
+                return Err(Failure::new(
+                    "ffmpeg",
+                    format!("FFmpeg 重新校验失败：{reason}"),
+                ));
+            }
+            Ok(source.status_json(Some(&status)))
+        }
+        FfmpegSource::External { path, .. } => Err(Failure::new(
+            "config",
+            format!(
+                "已用 --ffmpeg / LUBOBAO_FFMPEG 指定 {}，无需校验内置 FFmpeg",
+                path.display()
+            ),
+        )),
+    }
+}
+
 pub async fn execute(ctx: &Ctx, request: &Request) -> Result<Value, Failure> {
     let tasks = &ctx.tasks;
     let running = ctx.scheduler.is_some();
@@ -277,6 +299,7 @@ pub async fn execute(ctx: &Ctx, request: &Request) -> Result<Value, Failure> {
         }
         Request::FfmpegStatus => Ok(ffmpeg_status(&ctx.ffmpeg, running).await),
         Request::FfmpegInstall => ffmpeg_install(&ctx.ffmpeg).await,
+        Request::FfmpegReverify => ffmpeg_reverify(&ctx.ffmpeg).await,
         Request::Shutdown => match &ctx.shutdown {
             Some(notify) => {
                 notify.notify_one();
@@ -303,7 +326,7 @@ fn strip_cookie_prefix(raw: &str) -> String {
 /// `platforms::REQUEST_TIMEOUT`，有的平台要连发几个请求），`ffmpeg install` 要下载几十 MB，放宽。
 fn response_timeout(request: &Request) -> Duration {
     match request {
-        Request::FfmpegInstall => Duration::from_secs(60 * 60),
+        Request::FfmpegInstall | Request::FfmpegReverify => Duration::from_secs(60 * 60),
         Request::Add { .. } | Request::Edit { url: Some(_), .. } => Duration::from_secs(300),
         _ => Duration::from_secs(30),
     }
@@ -346,6 +369,7 @@ pub async fn dispatch(
                 FfmpegSource::new(dirs, global.ffmpeg.as_ref(), logging::ffmpeg_listener());
             return match request {
                 Request::FfmpegInstall => ffmpeg_install(&source).await,
+                Request::FfmpegReverify => ffmpeg_reverify(&source).await,
                 _ => Ok(ffmpeg_status(&source, false).await),
             };
         }

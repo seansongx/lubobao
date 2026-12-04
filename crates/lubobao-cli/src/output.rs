@@ -61,6 +61,38 @@ fn time_of(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// 按终端显示宽度估算字符串列宽（CJK 全角字符计 2，ASCII 计 1）。
+fn display_width(text: &str) -> usize {
+    text.chars()
+        .map(|ch| {
+            let code = ch as u32;
+            if (0x1100..=0x115F).contains(&code)
+                || (0x2E80..=0xA4CF).contains(&code)
+                || (0xAC00..=0xD7A3).contains(&code)
+                || (0xF900..=0xFAFF).contains(&code)
+                || (0xFE10..=0xFE6F).contains(&code)
+                || (0xFF00..=0xFF60).contains(&code)
+                || (0xFFE0..=0xFFE6).contains(&code)
+                || (0x20000..=0x3FFFD).contains(&code)
+            {
+                2
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+/// 按显示宽度右补空格，修复中文主播名/平台名在终端表格中的错位。
+fn pad_right(text: &str, width: usize) -> String {
+    let current = display_width(text);
+    if current >= width {
+        text.to_string()
+    } else {
+        format!("{text}{}", " ".repeat(width - current))
+    }
+}
+
 /// 一个任务一行：id、状态、平台、主播、画质、链接；有原因或正在录制的文件时另起一行。
 fn print_task(task: &Value) {
     let id = task.get("id").and_then(Value::as_i64).unwrap_or_default();
@@ -70,9 +102,10 @@ fn print_task(task: &Value) {
         flags.push_str(" 仅通知");
     }
     outln!(
-        "{id:>4}  {display:<4}  {:<6}  {:<16}  {:<3}{flags}  {}",
-        text(task, "platformName"),
-        text(task, "anchorName"),
+        "{id:>4}  {}  {}  {}  {:<3}{flags}  {}",
+        pad_right(display, 8),
+        pad_right(text(task, "platformName"), 8),
+        pad_right(text(task, "anchorName"), 18),
         text(task, "quality"),
         text(task, "url"),
     );
@@ -93,7 +126,12 @@ fn print_tasks(list: &Value) {
         outln!("还没有直播间，用 `lubobao-cli add <链接>` 添加");
         return;
     }
-    outln!("  id  状态      平台    主播              画质  链接");
+    outln!(
+        "  id  {}  {}  {}  画质  链接",
+        pad_right("状态", 8),
+        pad_right("平台", 8),
+        pad_right("主播", 18),
+    );
     for task in &tasks {
         print_task(task);
     }
@@ -394,7 +432,9 @@ pub fn print(request: &Request, json: bool, result: Result<Value, Failure>) -> E
                 outln!("已清除 {platform} 的 Cookie");
             }
         }
-        Request::FfmpegStatus | Request::FfmpegInstall => print_ffmpeg(&value),
+        Request::FfmpegStatus | Request::FfmpegInstall | Request::FfmpegReverify => {
+            print_ffmpeg(&value)
+        }
         Request::Shutdown => outln!("run 正在收尾并退出"),
     }
     ExitCode::SUCCESS

@@ -1,12 +1,12 @@
 // 组件分组：FFmpeg 的状态、版本和路径，“重新校验”和“重试安装”。状态来自 ffmpeg-status 事件。
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, RotateCw, ShieldCheck, XCircle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { api, isCommandError, type FfmpegStatus } from "@/lib/api";
+import { api, isCommandError, type FfmpegStatus, type YoutubeToolsSnapshot } from "@/lib/api";
 import { useFfmpegStatus } from "@/lib/use-backend";
 import { FieldRow, SettingsCard } from "@/pages/settings/fields";
 
@@ -110,7 +110,26 @@ export function ComponentsSection() {
   const status = useFfmpegStatus();
   const view = describe(status);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [ytTools, setYtTools] = useState<YoutubeToolsSnapshot | null>(null);
   const Icon = toneIcon[view.tone];
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      api
+        .getYoutubeToolsStatus()
+        .then((snapshot) => {
+          if (alive) setYtTools(snapshot);
+        })
+        .catch(() => {});
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const run = async (action: () => Promise<FfmpegStatus>) => {
     setActionError(null);
@@ -124,55 +143,114 @@ export function ComponentsSection() {
   const ready = status?.state === "ready" ? status : null;
 
   return (
-    <SettingsCard title="FFmpeg" description="录制使用的组件，从国内镜像下载，备用源提供相同文件">
-      <FieldRow label="状态" description={<span aria-live="polite">{view.detail}</span>}>
-        <Badge variant={toneVariant[view.tone]}>
-          <Icon className={view.tone === "busy" ? "animate-spin" : undefined} aria-hidden />
-          {view.label}
-        </Badge>
-      </FieldRow>
-      {status?.state === "downloading" ? (
-        <div className="px-4 py-3">
-          <Progress
-            value={status.total > 0 ? (status.downloaded / status.total) * 100 : 0}
-            aria-label="FFmpeg 下载进度"
-          />
-        </div>
-      ) : null}
-      <FieldRow label="版本">
-        <span className="text-(length:--text-dense) tabular-nums">
-          {ready ? `${ready.ffmpegVersion}（@seankit/ffmpeg ${ready.packageVersion}）` : "—"}
-        </span>
-      </FieldRow>
-      <FieldRow label="路径" stacked>
-        <code className="block min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1 font-mono text-xs select-text" title={ready?.path}>
-          {ready ? ready.path : "尚未安装"}
-        </code>
-      </FieldRow>
-      <FieldRow
-        label="维护"
-        description="重新校验会重新计算文件哈希，不一致时自动重新下载；安装失败时保留可用的旧版本"
-        error={actionError ?? undefined}
-      >
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!view.canReverify}
-          onClick={() => void run(() => api.reverifyFfmpeg())}
+    <>
+      <SettingsCard title="FFmpeg" description="录制使用的组件，从国内镜像下载，备用源提供相同文件">
+        <FieldRow label="状态" description={<span aria-live="polite">{view.detail}</span>}>
+          <Badge variant={toneVariant[view.tone]}>
+            <Icon className={view.tone === "busy" ? "animate-spin" : undefined} aria-hidden />
+            {view.label}
+          </Badge>
+        </FieldRow>
+        {status?.state === "downloading" ? (
+          <div className="px-4 py-3">
+            <Progress
+              value={status.total > 0 ? (status.downloaded / status.total) * 100 : 0}
+              aria-label="FFmpeg 下载进度"
+            />
+          </div>
+        ) : null}
+        <FieldRow label="版本">
+          <span className="text-(length:--text-dense) tabular-nums">
+            {ready ? `${ready.ffmpegVersion}（@seankit/ffmpeg ${ready.packageVersion}）` : "—"}
+          </span>
+        </FieldRow>
+        <FieldRow label="路径" stacked>
+          <code className="block min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1 font-mono text-xs select-text" title={ready?.path}>
+            {ready ? ready.path : "尚未安装"}
+          </code>
+        </FieldRow>
+        <FieldRow
+          label="维护"
+          description="重新校验会重新计算文件哈希，不一致时自动重新下载；安装失败时保留可用的旧版本"
+          error={actionError ?? undefined}
         >
-          <ShieldCheck aria-hidden />
-          重新校验
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!view.canRetry}
-          onClick={() => void run(() => api.retryFfmpegInstall())}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!view.canReverify}
+            onClick={() => void run(() => api.reverifyFfmpeg())}
+          >
+            <ShieldCheck aria-hidden />
+            重新校验
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!view.canRetry}
+            onClick={() => void run(() => api.retryFfmpegInstall())}
+          >
+            <RotateCw aria-hidden />
+            重试安装
+          </Button>
+        </FieldRow>
+      </SettingsCard>
+
+      {ytTools && (
+        <SettingsCard
+          title="YouTube 组件（yt-dlp / Deno）"
+          description="仅在监控 YouTube 直播间时按需自动下载并校验，其他平台不使用"
         >
-          <RotateCw aria-hidden />
-          重试安装
-        </Button>
-      </FieldRow>
-    </SettingsCard>
+          <FieldRow
+            label="状态"
+            description={
+              ytTools.status.state === "failed"
+                ? ytTools.status.reason
+                : ytTools.installed
+                  ? "已校验并保存在本地，断网也可复用"
+                  : ytTools.status.state === "downloading"
+                    ? `正在下载 ${ytTools.status.tool}`
+                    : ytTools.status.state === "verifying"
+                      ? `正在校验 ${ytTools.status.tool}`
+                      : "尚未下载，首次解析 YouTube 直播间时自动安装"
+            }
+          >
+            <Badge
+              variant={
+                ytTools.installed
+                  ? "default"
+                  : ytTools.status.state === "failed"
+                    ? "destructive"
+                    : "secondary"
+              }
+            >
+              {ytTools.installed
+                ? "已就绪"
+                : ytTools.status.state === "downloading"
+                  ? "下载中"
+                  : ytTools.status.state === "verifying"
+                    ? "校验中"
+                    : ytTools.status.state === "failed"
+                      ? "下载失败"
+                      : "按需安装"}
+            </Badge>
+          </FieldRow>
+          <FieldRow label="内置清单版本">
+            <span className="text-(length:--text-dense) tabular-nums">
+              yt-dlp {ytTools.ytdlpVersion ?? "—"} · Deno {ytTools.denoVersion ?? "—"}
+            </span>
+          </FieldRow>
+          {ytTools.ytdlpPath && (
+            <FieldRow label="yt-dlp 路径" stacked>
+              <code
+                className="block min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1 font-mono text-xs select-text"
+                title={ytTools.ytdlpPath}
+              >
+                {ytTools.ytdlpPath}
+              </code>
+            </FieldRow>
+          )}
+        </SettingsCard>
+      )}
+    </>
   );
 }

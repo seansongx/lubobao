@@ -146,3 +146,36 @@ pub async fn test_post_script(
         .await
         .map_err(|message| CommandError::new(ErrorKind::Config, message))
 }
+
+#[tauri::command]
+pub async fn export_backup(
+    manager: Manager<'_>,
+    include_cookies: bool,
+) -> CommandResult<super::BackupPayload> {
+    blocking(&manager, move |tasks| {
+        Ok(tasks.export_backup(include_cookies))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_backup(
+    manager: Manager<'_>,
+    payload: super::BackupPayload,
+    import_settings: bool,
+    import_tasks: bool,
+) -> CommandResult<super::ImportBackupResult> {
+    manager
+        .import_backup(payload, import_settings, import_tasks)
+        .await
+}
+
+#[tauri::command]
+pub async fn get_youtube_tools_status() -> Option<lubobao_core::ytdlp::YoutubeToolsSnapshot> {
+    tauri::async_runtime::spawn_blocking(|| {
+        lubobao_core::ytdlp::global().map(|manager| manager.snapshot())
+    })
+    .await
+    .ok()
+    .flatten()
+}

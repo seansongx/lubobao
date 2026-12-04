@@ -2238,6 +2238,50 @@ export function createMockBackend(): Backend {
         stderr: "",
       };
     },
+    async exportBackup(includeCookies) {
+      await delay(100);
+      const copy = { ...settings };
+      if (!includeCookies) copy.platform_cookies = {};
+      return {
+        version: 1,
+        exportedAt: Date.now(),
+        settings: copy,
+        tasks: tasks.map((task) => ({
+          url: task.url,
+          quality: task.quality,
+          notifyOnly: task.notifyOnly,
+          note: task.note,
+        })),
+      };
+    },
+    async importBackup(payload, importSettings, importTasks) {
+      await delay(200);
+      let settingsUpdated = 0;
+      if (importSettings && payload.settings) {
+        const entries = Object.entries(payload.settings).filter(([key]) => key in defaultSettings);
+        settingsUpdated = entries.length;
+        settings = { ...settings, ...Object.fromEntries(entries) } as Settings;
+      }
+      let tasksAdded = 0;
+      let tasksSkipped = 0;
+      if (importTasks && Array.isArray(payload.tasks)) {
+        for (const item of payload.tasks) {
+          if (tasks.some((task) => task.url === item.url)) tasksSkipped += 1;
+          else tasksAdded += 1;
+        }
+      }
+      return { settingsUpdated, tasksAdded, tasksSkipped, tasksFailed: [] };
+    },
+    async getYoutubeToolsStatus() {
+      return {
+        status: { state: "idle" },
+        installed: false,
+        ytdlpVersion: "2026.03.17",
+        denoVersion: "2.3.3",
+        ytdlpPath: null,
+        denoPath: null,
+      };
+    },
   };
 
   (window as unknown as { __lubobaoMock: unknown }).__lubobaoMock = {

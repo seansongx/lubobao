@@ -66,6 +66,7 @@ pub enum Request {
     },
     FfmpegStatus,
     FfmpegInstall,
+    FfmpegReverify,
     Shutdown,
 }
 
@@ -80,7 +81,10 @@ impl Request {
 
     /// 只涉及 FFmpeg 组件、不需要打开任务数据库的请求。
     pub fn is_ffmpeg(&self) -> bool {
-        matches!(self, Request::FfmpegStatus | Request::FfmpegInstall)
+        matches!(
+            self,
+            Request::FfmpegStatus | Request::FfmpegInstall | Request::FfmpegReverify
+        )
     }
 }
 

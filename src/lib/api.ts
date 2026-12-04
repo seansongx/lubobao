@@ -458,6 +458,44 @@ export interface ScriptTestResult {
   stderr: string;
 }
 
+export interface BackupTask {
+  url: string;
+  quality: Quality;
+  notifyOnly: boolean;
+  note: string;
+}
+
+export interface BackupPayload {
+  version: number;
+  exportedAt: number;
+  settings: Partial<Settings>;
+  tasks: BackupTask[];
+}
+
+export interface ImportBackupResult {
+  settingsUpdated: number;
+  tasksAdded: number;
+  tasksSkipped: number;
+  tasksFailed: string[];
+}
+
+export type YoutubeToolsStatus =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "downloading"; tool: string; downloaded: number; total: number }
+  | { state: "verifying"; tool: string }
+  | { state: "ready" }
+  | { state: "failed"; reason: string };
+
+export interface YoutubeToolsSnapshot {
+  status: YoutubeToolsStatus;
+  installed: boolean;
+  ytdlpVersion: string | null;
+  denoVersion: string | null;
+  ytdlpPath: string | null;
+  denoPath: string | null;
+}
+
 export interface Backend {
   getFfmpegStatus(): Promise<FfmpegStatus>;
   retryFfmpegInstall(): Promise<FfmpegStatus>;
@@ -526,6 +564,12 @@ export interface Backend {
   testProxyConnection(address: string): Promise<number>;
   /** 用示例环境变量测试运行录后脚本。 */
   testPostScript(command: string): Promise<ScriptTestResult>;
+  /** 导出配置与直播间列表备份。 */
+  exportBackup(includeCookies: boolean): Promise<BackupPayload>;
+  /** 导入配置与直播间列表备份。 */
+  importBackup(payload: BackupPayload, importSettings: boolean, importTasks: boolean): Promise<ImportBackupResult>;
+  /** 获取 YouTube 组件（yt-dlp / Deno）的本地安装状态。 */
+  getYoutubeToolsStatus(): Promise<YoutubeToolsSnapshot | null>;
 
   /** 检查更新。发现新版本时后端记下，供 downloadUpdate 使用。失败时以 UpdateError reject。 */
   checkUpdate(): Promise<UpdateCheck>;
@@ -599,6 +643,10 @@ const tauriBackend: Backend = {
   clearActivity: (taskId) => invoke("clear_activity", { taskId: taskId ?? null }),
   testProxyConnection: (address) => invoke("test_proxy_connection", { address }),
   testPostScript: (command) => invoke("test_post_script", { command }),
+  exportBackup: (includeCookies) => invoke("export_backup", { includeCookies }),
+  importBackup: (payload, importSettings, importTasks) =>
+    invoke("import_backup", { payload, importSettings, importTasks }),
+  getYoutubeToolsStatus: () => invoke("get_youtube_tools_status"),
 
   checkUpdate: () => invoke("check_update"),
   downloadUpdate: () => invoke("download_update"),

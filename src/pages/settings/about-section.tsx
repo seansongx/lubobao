@@ -1,12 +1,14 @@
 // 关于：应用名、版本号、检查更新、许可证、仓库链接、问题反馈和第三方声明。
 
-import { useEffect, useState } from "react";
-import { ExternalLink, FolderOpen, Loader2Icon, RefreshCw } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Download, ExternalLink, FolderOpen, Loader2Icon, RefreshCw, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { checkForUpdates, installReadyUpdate, openUpdateDialog, updateBusy, useUpdateFlow } from "@/components/update-dialog";
 import { Button } from "@/components/ui/button";
-import { api, FEEDBACK_URL, REPO_URL, WEBSITE_URL } from "@/lib/api";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { announceSettingsChanged, api, FEEDBACK_URL, REPO_URL, WEBSITE_URL, type BackupPayload } from "@/lib/api";
 import { FieldRow, SettingsCard, SwitchField } from "@/pages/settings/fields";
 import { Markdown } from "@/pages/settings/markdown";
 import type { SettingsController } from "@/pages/settings/use-settings";
@@ -20,6 +22,11 @@ export function AboutSection({ ctx }: { ctx: SettingsController | null }) {
   const flow = useUpdateFlow();
   const busy = updateBusy(flow);
   const [version, setVersion] = useState<string | null>(null);
+  const [includeCookies, setIncludeCookies] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const cookieCheckId = useId();
   useEffect(() => {
     let active = true;
     api.getAppVersion().then(
@@ -35,6 +42,63 @@ export function AboutSection({ ctx }: { ctx: SettingsController | null }) {
     api.revealLogFile().catch((error: unknown) => {
       toast.error("无法打开日志位置", { description: String(error) });
     });
+  };
+
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const payload = await api.exportBackup(includeCookies);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const date = new Date().toISOString().slice(0, 10);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `lubobao-backup-${date}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success(`已导出配置和 ${payload.tasks.length} 个直播间`, {
+        description: includeCookies ? "包含平台 Cookie，请妥善保管备份文件" : "已自动脱敏，不包含平台 Cookie",
+      });
+    } catch (error) {
+      toast.error("导出备份失败", { description: String((error as { message?: unknown })?.message ?? error) });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleImportFile = async (file: File) => {
+    if (importing) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as BackupPayload;
+      if (!parsed || typeof parsed !== "object" || (!parsed.settings && !Array.isArray(parsed.tasks))) {
+        throw new Error("备份文件格式不正确");
+      }
+      const result = await api.importBackup(parsed, true, true);
+      if (result.settingsUpdated > 0) announceSettingsChanged();
+      const summary = [
+        result.settingsUpdated > 0 && `恢复 ${result.settingsUpdated} 项设置`,
+        result.tasksAdded > 0 && `新增 ${result.tasksAdded} 个直播间`,
+        result.tasksSkipped > 0 && `跳过 ${result.tasksSkipped} 个重复项`,
+        result.tasksFailed.length > 0 && `${result.tasksFailed.length} 个解析失败`,
+      ]
+        .filter(Boolean)
+        .join("，");
+      if (result.tasksFailed.length > 0) {
+        toast.warning(summary || "导入完成（部分失败）", {
+          description: result.tasksFailed.slice(0, 3).join("\n"),
+        });
+      } else {
+        toast.success(summary || "导入完成，无需更改");
+      }
+    } catch (error) {
+      toast.error("导入备份失败", { description: String((error as { message?: unknown })?.message ?? error) });
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   };
 
   return (
@@ -85,6 +149,51 @@ export function AboutSection({ ctx }: { ctx: SettingsController | null }) {
           <Button type="button" variant="link" onClick={() => void api.openUrl(REPO_URL)}>
             github.com/seansongx/lubobao
             <ExternalLink aria-hidden />
+          </Button>
+        </FieldRow>
+      </SettingsCard>
+      <SettingsCard title="数据备份与迁移" description="导出或导入应用设置与直播间列表，方便换机迁移。">
+        <FieldRow
+          label="导出备份"
+          description="保存为 JSON 文件；默认不包含平台 Cookie 以防凭据泄露"
+          footer={
+            <div className="flex items-center gap-2 pt-1">
+              <Checkbox
+                id={cookieCheckId}
+                checked={includeCookies}
+                onCheckedChange={(value) => setIncludeCookies(value === true)}
+              />
+              <Label htmlFor={cookieCheckId} className="text-xs font-normal text-muted-foreground">
+                包含平台 Cookie（含敏感登录凭据）
+              </Label>
+            </div>
+          }
+        >
+          <Button type="button" variant="outline" size="sm" disabled={exporting} onClick={() => void handleExport()}>
+            {exporting ? <Loader2Icon className="animate-spin" aria-hidden /> : <Download aria-hidden />}
+            {exporting ? "正在导出…" : "导出 JSON"}
+          </Button>
+        </FieldRow>
+        <FieldRow label="导入备份" description="恢复设置项并逐条解析导入不重复的直播间（未含 Cookie 时保留现有凭据）">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void handleImportFile(file);
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={importing}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {importing ? <Loader2Icon className="animate-spin" aria-hidden /> : <Upload aria-hidden />}
+            {importing ? "正在导入…" : "选择文件导入"}
           </Button>
         </FieldRow>
       </SettingsCard>
