@@ -1,12 +1,24 @@
 // 有设置项的分组：录制、检测、网络、平台账号、托盘与通知。键名与默认值见 src-tauri/src/tasks/settings.rs。
 
-import { useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, FolderOpen, FolderSearch } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Eye, EyeOff, FolderOpen, FolderSearch, Search, Trash2, X } from "lucide-react";
 
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Toggle } from "@/components/ui/toggle";
 import { api, isCommandError, type Platform, type Settings } from "@/lib/api";
+import { platform as currentPlatform, withShortcut } from "@/lib/platform";
 import { FieldRow, NumberField, SelectField, SettingsCard, SwitchField, TextField, type SelectOption } from "@/pages/settings/fields";
 import type { SettingKey, SettingsController } from "@/pages/settings/use-settings";
 
@@ -117,7 +129,12 @@ export function RecordSection({ ctx }: SectionProps) {
 
   return (
     <SettingsCard title="录制" onReset={() => void ctx.reset(groupKeys.record)}>
-      <FieldRow label="保存目录" description="录像文件保存的位置" error={path.error ?? pickError ?? undefined} stacked>
+      <FieldRow
+        label="保存目录"
+        description="录像文件保存的位置；修改后仅对新开始的录制生效"
+        error={path.error ?? pickError ?? undefined}
+        stacked
+      >
         <Input
           readOnly
           value={settings.live_save_path}
@@ -234,10 +251,24 @@ export function RecordSection({ ctx }: SectionProps) {
         error={ctx.errors.remove_emojis}
         onChange={(value) => bind(ctx, "remove_emojis").save(value)}
       />
+      <FieldRow
+        label="路径预览"
+        description="按上方目录分组、文件名与封装选项生成的示例保存路径"
+        stacked
+      >
+        <div className="w-full rounded-md bg-muted/50 px-2.5 py-2 font-mono text-xs break-all text-muted-foreground select-text">
+          {buildSavePathPreview(settings)}
+        </div>
+      </FieldRow>
       <SwitchField
         label="生成时间字幕"
-        description="在录像旁生成同名 .srt，每秒显示当时的时间；仅在关闭分段录制时生效"
+        description={
+          settings.segmented_recording_enabled
+            ? "开启分段录制时不可用；关闭分段后会在录像旁生成同名 .srt"
+            : "在录像旁生成同名 .srt，每秒显示当时的时间"
+        }
         checked={settings.generate_time_subtitle_file}
+        disabled={settings.segmented_recording_enabled}
         error={ctx.errors.generate_time_subtitle_file}
         onChange={(value) => bind(ctx, "generate_time_subtitle_file").save(value)}
       />
@@ -272,8 +303,15 @@ const scriptVariables = [
 export function ScriptSection({ ctx }: SectionProps) {
   const { settings } = ctx;
   const command = bind(ctx, "custom_script_command");
+  const example = currentPlatform === "windows"
+    ? `echo %LUBOBAO_ANCHOR% - %LUBOBAO_FILE%`
+    : `echo "$LUBOBAO_ANCHOR - $LUBOBAO_FILE"`;
   return (
-    <SettingsCard title="录后脚本" onReset={() => void ctx.reset(groupKeys.script)}>
+    <SettingsCard
+      title="录后脚本"
+      description="命令会直接通过系统命令行执行，请仅填写可信脚本；单次执行超时为 10 分钟。"
+      onReset={() => void ctx.reset(groupKeys.script)}
+    >
       <SwitchField
         label="录制结束后执行脚本"
         description="录制和转换完成后运行下方的命令"
@@ -285,7 +323,7 @@ export function ScriptSection({ ctx }: SectionProps) {
         label="脚本命令"
         description={
           <>
-            录制和转换完成后通过系统命令行执行。录像信息通过环境变量传入：
+            录制和转换完成后通过系统命令行执行（当前平台示例：<code>{example}</code>）。录像信息通过环境变量传入：
             {scriptVariables.map(([name, meaning], index) => (
               <span key={name}>
                 {index > 0 ? "；" : ""}
@@ -295,6 +333,7 @@ export function ScriptSection({ ctx }: SectionProps) {
           </>
         }
         value={settings.custom_script_command ?? ""}
+        placeholder={example}
         disabled={!settings.execute_custom_script}
         error={command.error}
         stacked
@@ -539,6 +578,30 @@ export function NetworkSection({ ctx }: SectionProps) {
   );
 }
 
+/** 剥离从浏览器开发者工具复制时带上的 Cookie: 前缀。 */
+function cleanCookieInput(raw: string): string {
+  return raw.trim().replace(/^cookie\s*:\s*/i, "").trim();
+}
+
+function buildSavePathPreview(settings: Settings): string {
+  const root = settings.live_save_path.trim() || "录播宝";
+  const sep = root.includes("\\") || (!root.includes("/") && currentPlatform === "windows") ? "\\" : "/";
+  const parts = [root.replace(/[\\/]+$/, "")];
+  const anchor = settings.remove_emojis ? "示例主播" : "示例主播✨";
+  const title = "深夜杂谈";
+  if (settings.folder_name_platform) parts.push("抖音");
+  if (settings.folder_name_author) parts.push(anchor);
+  if (settings.folder_name_time) parts.push("2026-12-04");
+  if (settings.folder_name_title) parts.push(`${title}_${anchor}`);
+  const ext = settings.convert_to_mp4 ? "mp4" : settings.flv_use_direct_download ? "flv" : "ts";
+  const seg = settings.segmented_recording_enabled && !settings.flv_use_direct_download ? "_000" : "";
+  const stem = settings.filename_includes_title
+    ? `${anchor}_${title}_2026-12-04_20-00-00${seg}`
+    : `${anchor}_2026-12-04_20-00-00${seg}`;
+  parts.push(`${stem}.${ext}`);
+  return parts.join(sep);
+}
+
 function CookieField({
   platform,
   value,
@@ -565,7 +628,8 @@ function CookieField({
   }, [value]);
   const id = `cookie-${platform.key}`;
   const commit = () => {
-    const next = draft.trim();
+    const next = cleanCookieInput(draft);
+    if (next !== draft) setDraft(next);
     if (next === submitted.current) {
       if (next === value) onCommit(null);
       return;
@@ -573,10 +637,20 @@ function CookieField({
     submitted.current = next;
     onCommit(next);
   };
+  const clear = () => {
+    setDraft("");
+    submitted.current = "";
+    onCommit("");
+  };
   return (
     <FieldRow
-      label={`${platform.name} Cookie`}
-      description={value ? "已填写" : "未填写，部分直播间可能需要登录后才能检测"}
+      label={
+        <span className="inline-flex items-center gap-2">
+          {platform.name} Cookie
+          {value && <Badge variant="secondary">已填写</Badge>}
+        </span>
+      }
+      description={value ? "已保存在本机，修改后失焦或按 Enter 自动保存" : "未填写，部分直播间可能需要登录后才能检测"}
       htmlFor={id}
       error={error}
       errorId={`${id}-error`}
@@ -586,7 +660,7 @@ function CookieField({
         id={id}
         type={visible ? "text" : "password"}
         value={draft}
-        placeholder="从浏览器开发者工具复制整段 Cookie"
+        placeholder="从浏览器开发者工具复制整段 Cookie（自动去除 Cookie: 前缀）"
         className="min-w-0 flex-1"
         spellCheck={false}
         autoComplete="off"
@@ -615,6 +689,18 @@ function CookieField({
       >
         {visible ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
       </Button>
+      {value && (
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={`清除${platform.name} Cookie`}
+          title={`清除${platform.name} Cookie`}
+          onClick={clear}
+        >
+          <Trash2 aria-hidden />
+        </Button>
+      )}
     </FieldRow>
   );
 }
@@ -626,6 +712,10 @@ export function AccountsSection({ ctx }: SectionProps) {
   const cookies = ctx.settings.platform_cookies ?? {};
   // 错误按平台分别记录，一个平台出错不会显示到另一个平台下面。
   const [errors, setErrors] = useState<Partial<Record<Platform, string>>>({});
+  const [query, setQuery] = useState("");
+  const [onlyFilled, setOnlyFilled] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
   const setError = (key: Platform, message: string | null) =>
     setErrors((current) => {
       const next = { ...current };
@@ -633,6 +723,20 @@ export function AccountsSection({ ctx }: SectionProps) {
       else delete next[key];
       return next;
     });
+
+  const configuredCount = useMemo(
+    () => supportedPlatforms.filter((platform) => Boolean(cookies[platform.key])).length,
+    [cookies],
+  );
+
+  const visiblePlatforms = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return supportedPlatforms.filter((platform) => {
+      if (onlyFilled && !cookies[platform.key]) return false;
+      if (!needle) return true;
+      return platform.name.toLowerCase().includes(needle) || platform.key.toLowerCase().includes(needle);
+    });
+  }, [cookies, onlyFilled, query]);
 
   const save = async (key: Platform, value: string) => {
     if (COOKIE_CONTROL_CHARS.test(value)) {
@@ -654,27 +758,122 @@ export function AccountsSection({ ctx }: SectionProps) {
   };
 
   return (
-    <SettingsCard
-      title="平台账号"
-      description="Cookie 只保存在本机，只发送给对应平台的接口。"
-      onReset={() => {
-        setErrors({});
-        void ctx.reset(groupKeys.accounts);
-      }}
-    >
-      {supportedPlatforms.map((platform) => (
-        <CookieField
-          key={platform.key}
-          platform={platform}
-          value={cookies[platform.key] ?? ""}
-          error={errors[platform.key]}
-          onCommit={(value) => {
-            if (value === null) setError(platform.key, null);
-            else void save(platform.key, value);
-          }}
-        />
-      ))}
-    </SettingsCard>
+    <>
+      <SettingsCard
+        title="平台账号"
+        description="Cookie 只保存在本机，只发送给对应平台的接口。粘贴时会自动去除开头的 Cookie: 前缀。"
+        headerAction={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={configuredCount === 0}
+            onClick={() => setConfirmClearAll(true)}
+          >
+            <Trash2 aria-hidden />
+            清空全部 Cookie
+          </Button>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <InputGroup className="w-[220px] min-w-[160px] shrink">
+            <InputGroupAddon>
+              <Search aria-hidden />
+            </InputGroupAddon>
+            <InputGroupInput
+              data-search-input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  if (query) setQuery("");
+                  else event.currentTarget.blur();
+                }
+              }}
+              placeholder="搜索平台名称或标识"
+              aria-label="搜索平台"
+              title={withShortcut("搜索平台", "F")}
+              spellCheck={false}
+              autoComplete="off"
+            />
+            {query && (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton size="icon-xs" aria-label="清除搜索" onClick={() => setQuery("")}>
+                  <X aria-hidden />
+                </InputGroupButton>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={onlyFilled}
+            onPressedChange={setOnlyFilled}
+            aria-label="仅看已填写 Cookie 的平台"
+          >
+            仅看已填写（{configuredCount}）
+          </Toggle>
+        </div>
+
+        {visiblePlatforms.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-xs text-muted-foreground">
+            {onlyFilled && configuredCount === 0 ? "还没有填写任何平台的 Cookie" : "没有匹配的平台"}
+            {(query || onlyFilled) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  setQuery("");
+                  setOnlyFilled(false);
+                }}
+              >
+                清除筛选
+              </Button>
+            )}
+          </div>
+        ) : (
+          visiblePlatforms.map((platform) => (
+            <CookieField
+              key={platform.key}
+              platform={platform}
+              value={cookies[platform.key] ?? ""}
+              error={errors[platform.key]}
+              onCommit={(value) => {
+                if (value === null) setError(platform.key, null);
+                else void save(platform.key, value);
+              }}
+            />
+          ))
+        )}
+      </SettingsCard>
+
+      <AlertDialog open={confirmClearAll} onOpenChange={setConfirmClearAll}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>清空全部 {configuredCount} 个平台的 Cookie？</AlertDialogTitle>
+            <AlertDialogDescription>
+              清空后所有已保存的平台登录凭据都会从本机移除，需要登录才能检测的直播间将无法继续获取直播流。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setConfirmClearAll(false);
+                setErrors({});
+                void ctx.reset(groupKeys.accounts);
+              }}
+            >
+              <Trash2 aria-hidden />
+              清空全部
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 

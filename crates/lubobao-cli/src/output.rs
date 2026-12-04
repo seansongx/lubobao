@@ -218,6 +218,15 @@ fn print_mutation(value: &Value) {
                 text(&task, "anchorName")
             );
         }
+        "updated" => {
+            let task = value.get("task").cloned().unwrap_or(Value::Null);
+            outln!(
+                "已更新 #{}：{} {}",
+                task.get("id").and_then(Value::as_i64).unwrap_or_default(),
+                text(&task, "platformName"),
+                text(&task, "anchorName")
+            );
+        }
         "duplicate" => {
             let candidate = value.get("candidate").cloned().unwrap_or(Value::Null);
             let ids: Vec<String> = value
@@ -238,6 +247,55 @@ fn print_mutation(value: &Value) {
             );
         }
         _ => outln!("{value}"),
+    }
+}
+
+fn activity_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "live_start" => "开播",
+        "live_end" => "下播",
+        "record_start" => "开始录制",
+        "record_end" => "录制结束",
+        "convert" => "转为MP4",
+        "script" => "录后脚本",
+        "failure" => "失败",
+        "warning" => "提醒",
+        "user_action" => "用户操作",
+        _ => "动态",
+    }
+}
+
+fn print_activity(value: &Value) {
+    let items = value
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if items.is_empty() {
+        outln!("没有符合条件的动态");
+        return;
+    }
+    for entry in &items {
+        let at = entry
+            .get("at")
+            .and_then(Value::as_i64)
+            .map(time_of)
+            .unwrap_or_default();
+        let kind = activity_kind_label(text(entry, "kind"));
+        let anchor = text(entry, "anchorName");
+        let message = text(entry, "message");
+        outln!("{at}  [{kind}]  {anchor}  {message}");
+        if let Some(detail) = entry.get("detail").and_then(Value::as_object) {
+            if let Some(path) = detail.get("filePath").and_then(Value::as_str) {
+                outln!("    文件：{path}");
+            }
+            if let Some(stderr) = detail.get("stderr").and_then(Value::as_str)
+                && !stderr.is_empty()
+            {
+                let first_line = stderr.lines().next().unwrap_or(stderr);
+                outln!("    输出：{first_line}");
+            }
+        }
     }
 }
 
@@ -268,8 +326,9 @@ pub fn print(request: &Request, json: bool, result: Result<Value, Failure>) -> E
         Ok(value) => value,
         Err(failure) => return print_failure(&failure),
     };
-    // 重复添加没有写入，与不加 --json 时一样按失败退出。
-    let duplicate = matches!(request, Request::Add { .. }) && text(&value, "result") == "duplicate";
+    // 重复添加/改链没有写入，与不加 --json 时一样按失败退出。
+    let duplicate = matches!(request, Request::Add { .. } | Request::Edit { .. })
+        && text(&value, "result") == "duplicate";
     if json {
         outln!(
             "{}",
@@ -282,13 +341,14 @@ pub fn print(request: &Request, json: bool, result: Result<Value, Failure>) -> E
         };
     }
     match request {
-        Request::Add { .. } => {
+        Request::Add { .. } | Request::Edit { .. } => {
             print_mutation(&value);
             if duplicate {
                 return ExitCode::FAILURE;
             }
         }
         Request::List => print_tasks(&value),
+        Request::Activity { .. } => print_activity(&value),
         Request::SetMonitoring { enabled, .. } => {
             let count = value.as_array().map(Vec::len).unwrap_or(0);
             let action = if *enabled {
@@ -326,6 +386,14 @@ pub fn print(request: &Request, json: bool, result: Result<Value, Failure>) -> E
         Request::ConfigList => print_settings(&value),
         Request::ConfigGet { .. } => print_value(&value),
         Request::ConfigSet { .. } => print_settings(&value),
+        Request::ConfigSetCookie { .. } => {
+            let platform = text(&value, "platform");
+            if value.get("configured").and_then(Value::as_bool) == Some(true) {
+                outln!("已更新 {platform} 的 Cookie");
+            } else {
+                outln!("已清除 {platform} 的 Cookie");
+            }
+        }
         Request::FfmpegStatus | Request::FfmpegInstall => print_ffmpeg(&value),
         Request::Shutdown => outln!("run 正在收尾并退出"),
     }

@@ -20,7 +20,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use lubobao_core::platforms::Quality;
-use lubobao_core::tasks::TaskId;
+use lubobao_core::tasks::{ActivityKind, TaskId};
 
 use protocol::{Request, Target};
 
@@ -100,8 +100,46 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// 编辑直播间设置（修改链接时需先停止录制）
+    Edit {
+        /// 任务 id
+        id: TaskId,
+        /// 新直播间链接
+        #[arg(long)]
+        url: Option<String>,
+        /// 画质：OD（原画）、UHD、HD、SD、LD
+        #[arg(long, value_parser = parse_quality)]
+        quality: Option<Quality>,
+        /// 是否仅通知不录制：true 或 false
+        #[arg(long)]
+        notify_only: Option<bool>,
+        /// 备注（传空字符串可清空）
+        #[arg(long)]
+        note: Option<String>,
+        /// 改链与已有任务重复时仍然保存
+        #[arg(long)]
+        force: bool,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// 列出直播间
     List {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// 查看最近动态（开播、录制、转码、脚本和失败记录）
+    Activity {
+        /// 只看指定任务 id 的动态
+        #[arg(long)]
+        task: Option<TaskId>,
+        /// 按类型筛选（可重复指定）：live_start、live_end、record_start、record_end、convert、script、failure、warning、user_action、issues（失败与提醒）
+        #[arg(long = "kind", value_name = "KIND")]
+        kinds: Vec<String>,
+        /// 返回条数，默认 20，最大 200
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
         /// 输出 JSON
         #[arg(long)]
         json: bool,
@@ -167,6 +205,16 @@ enum ConfigAction {
     Get { key: String },
     /// 修改一项设置。字符串直接写；数字、布尔值和对象按 JSON 写，例如 `true`、`180`
     Set { key: String, value: String },
+    /// 增量设置单个平台的 Cookie（不影响其他平台）；传空字符串清除该平台 Cookie
+    SetCookie {
+        /// 平台标识，例如 douyin、bilibili、youtube、tiktok
+        platform: String,
+        /// Cookie 内容（自动去除开头的 Cookie: 前缀；留空则清除）
+        value: String,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -178,6 +226,31 @@ enum FfmpegAction {
     },
     /// 下载并安装 FFmpeg（已安装时重新检查）
     Install,
+}
+
+fn parse_activity_kinds(values: &[String]) -> Result<Vec<ActivityKind>, String> {
+    let mut result = Vec::new();
+    for raw in values {
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower == "issues" {
+            for kind in [ActivityKind::Failure, ActivityKind::Warning] {
+                if !result.contains(&kind) {
+                    result.push(kind);
+                }
+            }
+            continue;
+        }
+        let kind: ActivityKind = serde_json::from_value(serde_json::Value::String(lower.clone()))
+            .map_err(|_| {
+                format!(
+                    "未知的动态类型：{raw}（可选 live_start、live_end、record_start、record_end、convert、script、failure、warning、user_action、issues）"
+                )
+            })?;
+        if !result.contains(&kind) {
+            result.push(kind);
+        }
+    }
+    Ok(result)
 }
 
 fn parse_quality(value: &str) -> Result<Quality, String> {
@@ -240,8 +313,40 @@ fn invocation(command: Command) -> Result<Invocation, String> {
             note,
             force,
         }),
+        Command::Edit {
+            id,
+            url,
+            quality,
+            notify_only,
+            note,
+            force,
+            json,
+        } => Invocation {
+            request: Request::Edit {
+                id,
+                url,
+                quality,
+                notify_only,
+                note,
+                force,
+            },
+            json,
+        },
         Command::List { json } => Invocation {
             request: Request::List,
+            json,
+        },
+        Command::Activity {
+            task,
+            kinds,
+            limit,
+            json,
+        } => Invocation {
+            request: Request::Activity {
+                task_id: task,
+                kinds: parse_activity_kinds(&kinds)?,
+                limit: Some(limit),
+            },
             json,
         },
         Command::Pause { target } => plain(Request::SetMonitoring {
@@ -277,6 +382,14 @@ fn invocation(command: Command) -> Result<Invocation, String> {
                 };
                 plain(Request::ConfigSet { key, value })
             }
+            ConfigAction::SetCookie {
+                platform,
+                value,
+                json,
+            } => Invocation {
+                request: Request::ConfigSetCookie { platform, value },
+                json,
+            },
         },
         Command::Ffmpeg { action } => match action {
             FfmpegAction::Status { json } => Invocation {

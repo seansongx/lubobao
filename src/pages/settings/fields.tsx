@@ -24,10 +24,12 @@ interface SettingsCardProps {
   description?: ReactNode;
   /** 提供时在标题栏显示“恢复默认值”，需要点两次确认。 */
   onReset?: () => void;
+  /** 标题栏右侧自定义操作（如清空全部 Cookie 的确认弹窗按钮）。 */
+  headerAction?: ReactNode;
   children: ReactNode;
 }
 
-export function SettingsCard({ title, description, onReset, children }: SettingsCardProps) {
+export function SettingsCard({ title, description, onReset, headerAction, children }: SettingsCardProps) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="mb-6 max-w-(--settings-width) text-card-foreground">
@@ -38,6 +40,7 @@ export function SettingsCard({ title, description, onReset, children }: Settings
           </h2>
           {description ? <p className="m-0 mt-0.5 text-xs text-muted-foreground">{description}</p> : null}
         </div>
+        {headerAction}
         {onReset ? <ResetButton onConfirm={onReset} /> : null}
       </header>
       {/* 圆角分组表单，三个平台相同 */}

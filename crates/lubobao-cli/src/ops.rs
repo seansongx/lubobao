@@ -4,9 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lubobao_core::ffmpeg::FfmpegStatus;
-use lubobao_core::platforms::LiveInfo;
+use lubobao_core::platforms::{LiveInfo, Platform};
 use lubobao_core::scheduler::Scheduler;
-use lubobao_core::tasks::{self, AddTaskInput, DisplayStatus, TaskId, TaskManager, TaskSnapshot};
+use lubobao_core::tasks::{
+    self, ActivityQuery, AddTaskInput, DisplayStatus, TaskId, TaskManager, TaskSnapshot,
+    UpdateTaskInput,
+};
 use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -150,7 +153,43 @@ pub async fn execute(ctx: &Ctx, request: &Request) -> Result<Value, Failure> {
     let running = ctx.scheduler.is_some();
     match request {
         Request::Add { .. } => to_value(tasks.add_task(add_input(request)).await?),
+        Request::Edit {
+            id,
+            url,
+            quality,
+            notify_only,
+            note,
+            force,
+        } => {
+            if url.is_none() && quality.is_none() && notify_only.is_none() && note.is_none() {
+                return Err(invalid(
+                    "请至少指定一项要修改的字段（--url / --quality / --notify-only / --note）",
+                ));
+            }
+            let input = UpdateTaskInput {
+                id: *id,
+                url: url.clone(),
+                quality: *quality,
+                notify_only: *notify_only,
+                note: note.clone(),
+                force: *force,
+            };
+            to_value(tasks.update_task(input).await?)
+        }
         Request::List => to_value(tasks.list()),
+        Request::Activity {
+            task_id,
+            kinds,
+            limit,
+        } => {
+            let query = ActivityQuery {
+                task_id: *task_id,
+                kinds: kinds.clone(),
+                before: None,
+                limit: *limit,
+            };
+            to_value(tasks.list_activity(&query)?)
+        }
         Request::SetMonitoring { target, enabled } => {
             let ids = ids_of(tasks, target);
             check_ids(tasks, &ids)?;
@@ -207,6 +246,35 @@ pub async fn execute(ctx: &Ctx, request: &Request) -> Result<Value, Failure> {
             let settings = tasks.update_settings(values)?;
             Ok(json!({ key.as_str(): settings.get(key) }))
         }
+        Request::ConfigSetCookie { platform, value } => {
+            let normalized = platform.trim().to_ascii_lowercase();
+            let parsed_platform: Platform =
+                serde_json::from_value(Value::String(normalized.clone()))
+                    .map_err(|_| invalid(format!("未知的平台标识：{platform}")))?;
+            let platform_key = serde_json::to_value(parsed_platform)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or(normalized);
+            let cleaned = strip_cookie_prefix(value);
+            let mut cookies = tasks
+                .settings()
+                .get("platform_cookies")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if cleaned.is_empty() {
+                cookies.remove(&platform_key);
+            } else {
+                cookies.insert(platform_key.clone(), Value::String(cleaned.clone()));
+            }
+            let mut values = Map::new();
+            values.insert("platform_cookies".into(), Value::Object(cookies));
+            tasks.update_settings(values)?;
+            Ok(json!({
+                "platform": platform_key,
+                "configured": !cleaned.is_empty(),
+            }))
+        }
         Request::FfmpegStatus => Ok(ffmpeg_status(&ctx.ffmpeg, running).await),
         Request::FfmpegInstall => ffmpeg_install(&ctx.ffmpeg).await,
         Request::Shutdown => match &ctx.shutdown {
@@ -222,12 +290,21 @@ pub async fn execute(ctx: &Ctx, request: &Request) -> Result<Value, Failure> {
 /// `run` 正在启动或另一个命令正在写数据库时，最多等这么久。
 const BUSY_WAIT: Duration = Duration::from_secs(15);
 
-/// 等 `run` 应答的时限。`add` 要请求平台（单次最长 60 秒，见
+fn strip_cookie_prefix(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("cookie:") {
+        trimmed[7..].trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// 等 `run` 应答的时限。`add` / 改链 `edit` 要请求平台（单次最长 60 秒，见
 /// `platforms::REQUEST_TIMEOUT`，有的平台要连发几个请求），`ffmpeg install` 要下载几十 MB，放宽。
 fn response_timeout(request: &Request) -> Duration {
     match request {
         Request::FfmpegInstall => Duration::from_secs(60 * 60),
-        Request::Add { .. } => Duration::from_secs(300),
+        Request::Add { .. } | Request::Edit { url: Some(_), .. } => Duration::from_secs(300),
         _ => Duration::from_secs(30),
     }
 }
@@ -236,7 +313,11 @@ fn response_timeout(request: &Request) -> Duration {
 fn is_read_only(request: &Request) -> bool {
     matches!(
         request,
-        Request::List | Request::Status | Request::ConfigList | Request::ConfigGet { .. }
+        Request::List
+            | Request::Activity { .. }
+            | Request::Status
+            | Request::ConfigList
+            | Request::ConfigGet { .. }
     )
 }
 

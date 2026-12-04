@@ -1,7 +1,7 @@
 //! 控制通道的请求和应答：一行 JSON 请求，一行 JSON 应答，然后关闭连接。
 
 use lubobao_core::platforms::Quality;
-use lubobao_core::tasks::{CommandError, TaskId};
+use lubobao_core::tasks::{ActivityKind, CommandError, TaskId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -22,7 +22,20 @@ pub enum Request {
         note: Option<String>,
         force: bool,
     },
+    Edit {
+        id: TaskId,
+        url: Option<String>,
+        quality: Option<Quality>,
+        notify_only: Option<bool>,
+        note: Option<String>,
+        force: bool,
+    },
     List,
+    Activity {
+        task_id: Option<TaskId>,
+        kinds: Vec<ActivityKind>,
+        limit: Option<u32>,
+    },
     SetMonitoring {
         target: Target,
         enabled: bool,
@@ -44,6 +57,11 @@ pub enum Request {
     /// `value` 为命令行上的原文，按该设置默认值的类型解析。
     ConfigSet {
         key: String,
+        value: String,
+    },
+    /// 增量修改单个平台的 Cookie（空值表示清除该平台），不覆盖其他平台。
+    ConfigSetCookie {
+        platform: String,
         value: String,
     },
     FfmpegStatus,
