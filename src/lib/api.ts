@@ -227,6 +227,8 @@ export interface Settings {
   live_save_path: string;
   loop_time_seconds: number;
   platform_max_concurrent_requests: number;
+  /** 全局同时录制数上限，0 表示不限制。 */
+  max_concurrent_recordings: number;
   video_format: VideoFormat;
   record_quality: Quality;
   segmented_recording_enabled: boolean;
@@ -267,6 +269,8 @@ export interface Settings {
   stream_end_notification_enabled: boolean;
   /** 关闭主窗口时：ask 每次询问（默认），tray 隐藏到托盘，quit 退出。托盘不可用时一律退出。 */
   close_window_action: CloseWindowAction;
+  /** 启动时最小化到系统托盘（托盘不可用时忽略）。 */
+  start_minimized_to_tray: boolean;
   /** 启动约 10 秒后自动检查一次更新（默认开）。 */
   auto_check_update: boolean;
 }
@@ -570,6 +574,8 @@ export interface Backend {
   importBackup(payload: BackupPayload, importSettings: boolean, importTasks: boolean): Promise<ImportBackupResult>;
   /** 获取 YouTube 组件（yt-dlp / Deno）的本地安装状态。 */
   getYoutubeToolsStatus(): Promise<YoutubeToolsSnapshot | null>;
+  /** 发送一条测试系统通知，用于验证系统通知权限。 */
+  sendTestNotification(): Promise<void>;
 
   /** 检查更新。发现新版本时后端记下，供 downloadUpdate 使用。失败时以 UpdateError reject。 */
   checkUpdate(): Promise<UpdateCheck>;
@@ -647,6 +653,7 @@ const tauriBackend: Backend = {
   importBackup: (payload, importSettings, importTasks) =>
     invoke("import_backup", { payload, importSettings, importTasks }),
   getYoutubeToolsStatus: () => invoke("get_youtube_tools_status"),
+  sendTestNotification: () => invoke("send_test_notification"),
 
   checkUpdate: () => invoke("check_update"),
   downloadUpdate: () => invoke("download_update"),

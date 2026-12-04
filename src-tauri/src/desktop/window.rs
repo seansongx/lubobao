@@ -125,7 +125,6 @@ pub fn create_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     if !cfg!(debug_assertions) {
         disable_browser_accelerators(&window);
     }
-    window.show()?;
     Ok(())
 }
 

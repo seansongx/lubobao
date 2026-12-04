@@ -12,6 +12,7 @@ import {
   CircleDot,
   CircleStop,
   Copy,
+  Download,
   FileVideo,
   FolderSearch,
   Library,
@@ -409,6 +410,23 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
     }
   };
 
+  const exportActivity = () => {
+    if (visibleItems.length === 0) return;
+    const lines = visibleItems.map((entry) => {
+      const name = (entry.taskId === null ? undefined : taskById.get(entry.taskId)?.anchorName) ?? entry.anchorName;
+      return buildCopyText(entry, name);
+    });
+    const blob = new Blob([lines.join("\n\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const date = new Date().toISOString().slice(0, 10);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `lubobao-activity-${date}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success(`已导出 ${visibleItems.length} 条动态`);
+  };
+
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <PageHeader
@@ -444,6 +462,10 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
                 </InputGroupAddon>
               )}
             </InputGroup>
+            <Button variant="outline" disabled={visibleItems.length === 0} onClick={exportActivity}>
+              <Download aria-hidden />
+              导出
+            </Button>
             <Button
               variant="outline"
               disabled={items.length === 0 && pending.length === 0}
@@ -497,7 +519,7 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
                 <SelectGroup>
                   {taskOptions.map((task) => (
                     <SelectItem key={task.id} value={String(task.id)}>
-                      {task.anchorName}
+                      {task.anchorName} · {task.platformName}
                     </SelectItem>
                   ))}
                   {/* 筛选中的任务被删除后仍保留选项，避免显示空白。 */}

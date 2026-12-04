@@ -19,6 +19,7 @@ pub fn defaults(save_dir: &Path) -> Map<String, Value> {
         "live_save_path": save_dir.to_string_lossy(),
         "loop_time_seconds": 180,
         "platform_max_concurrent_requests": 3,
+        "max_concurrent_recordings": 0,
         "video_format": "TS",
         "record_quality": "OD",
         "segmented_recording_enabled": true,
@@ -48,6 +49,8 @@ pub fn defaults(save_dir: &Path) -> Map<String, Value> {
         "stream_start_notification_enabled": true,
         "stream_end_notification_enabled": false,
         "close_window_action": "ask",
+        // 桌面端：启动时最小化到托盘（仅托盘可用时生效）。命令行不用。
+        "start_minimized_to_tray": false,
         // 桌面端：启动约 10 秒后检查一次更新。命令行不用。
         "auto_check_update": true,
     });
@@ -90,7 +93,13 @@ pub fn validate(
     }
     let same_type = match (default, value) {
         (Value::Bool(_), Value::Bool(_)) | (Value::String(_), Value::String(_)) => true,
-        (Value::Number(_), Value::Number(number)) => number.as_f64().is_some_and(|n| n > 0.0),
+        (Value::Number(_), Value::Number(number)) => {
+            if key == "max_concurrent_recordings" {
+                number.as_f64().is_some_and(|n| n >= 0.0)
+            } else {
+                number.as_f64().is_some_and(|n| n > 0.0)
+            }
+        }
         _ => false,
     };
     if !same_type {

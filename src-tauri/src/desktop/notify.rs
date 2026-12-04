@@ -267,6 +267,24 @@ pub fn show(app: &tauri::AppHandle, notice: &Notice) -> bool {
     true
 }
 
+/// 在设置页「托盘与通知」手动发送一条测试通知，同时重置本次运行中缓存的拒绝状态以便重测。
+#[tauri::command]
+pub fn send_test_notification(app: tauri::AppHandle) -> Result<(), String> {
+    PERMISSION_DENIED.store(false, Ordering::SeqCst);
+    let ok = show(
+        &app,
+        &Notice {
+            title: "录播宝测试通知".into(),
+            body: "系统通知工作正常，开播或遇到需要处理的问题时会在这里提醒。".into(),
+        },
+    );
+    if ok {
+        Ok(())
+    } else {
+        Err("系统通知未授权或发送失败，请在系统设置中检查录播宝的通知权限".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

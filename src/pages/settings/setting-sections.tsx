@@ -1,7 +1,8 @@
 // 有设置项的分组：录制、检测、网络、平台账号、托盘与通知。键名与默认值见 src-tauri/src/tasks/settings.rs。
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, FolderOpen, FolderSearch, Loader2, Play, Search, Trash2, Wifi, X } from "lucide-react";
+import { Bell, Eye, EyeOff, FolderOpen, FolderSearch, Loader2, Play, Search, Trash2, Wifi, X } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   AlertDialog,
@@ -32,6 +33,7 @@ export const groupKeys = {
     "live_save_path",
     "record_quality",
     "video_format",
+    "max_concurrent_recordings",
     "segmented_recording_enabled",
     "video_segment_time",
     "recording_space_threshold",
@@ -53,6 +55,7 @@ export const groupKeys = {
   accounts: ["platform_cookies"],
   notify: [
     "close_window_action",
+    "start_minimized_to_tray",
     "system_notification_enabled",
     "stream_start_notification_enabled",
     "stream_end_notification_enabled",
@@ -184,6 +187,17 @@ export function RecordSection({ ctx }: SectionProps) {
         error={segment.error}
         onError={segment.onError}
         onCommit={segment.save}
+      />
+      <NumberField
+        label="最大同时录制数"
+        description="0 表示不限制；达到上限时新开播的直播间会排队等待空位"
+        value={settings.max_concurrent_recordings}
+        integer
+        min={0}
+        suffix="个"
+        error={ctx.errors.max_concurrent_recordings}
+        onError={(message) => ctx.setError("max_concurrent_recordings", message)}
+        onCommit={(value) => bind(ctx, "max_concurrent_recordings").save(value)}
       />
       <NumberField
         label="磁盘空间阈值"
@@ -996,6 +1010,21 @@ const closeWindowOptions: SelectOption[] = [
 export function NotifySection({ ctx }: SectionProps) {
   const { settings } = ctx;
   const off = !settings.system_notification_enabled;
+  const [testingNotify, setTestingNotify] = useState(false);
+
+  const sendTest = async () => {
+    if (testingNotify) return;
+    setTestingNotify(true);
+    try {
+      await api.sendTestNotification();
+      toast.success("已发送测试通知");
+    } catch (error) {
+      toast.error("发送测试通知失败", { description: String(error) });
+    } finally {
+      setTestingNotify(false);
+    }
+  };
+
   return (
     <SettingsCard
       title="托盘与通知"
@@ -1009,6 +1038,13 @@ export function NotifySection({ ctx }: SectionProps) {
         options={closeWindowOptions}
         error={ctx.errors.close_window_action}
         onChange={(value) => bind(ctx, "close_window_action").save(value as Settings["close_window_action"])}
+      />
+      <SwitchField
+        label="启动时最小化到托盘"
+        description="启动录播宝后直接静默在系统托盘运行（托盘不可用时自动显示主窗口）"
+        checked={settings.start_minimized_to_tray}
+        error={ctx.errors.start_minimized_to_tray}
+        onChange={(value) => bind(ctx, "start_minimized_to_tray").save(value)}
       />
       <SwitchField
         label="系统通知"
@@ -1033,6 +1069,12 @@ export function NotifySection({ ctx }: SectionProps) {
         error={ctx.errors.stream_end_notification_enabled}
         onChange={(value) => bind(ctx, "stream_end_notification_enabled").save(value)}
       />
+      <FieldRow label="通知测试" description="检查系统是否已允许录播宝发送桌面通知">
+        <Button type="button" variant="outline" size="sm" disabled={off || testingNotify} onClick={() => void sendTest()}>
+          {testingNotify ? <Loader2 className="animate-spin" aria-hidden /> : <Bell aria-hidden />}
+          发送测试通知
+        </Button>
+      </FieldRow>
     </SettingsCard>
   );
 }

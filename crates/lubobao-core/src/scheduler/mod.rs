@@ -613,7 +613,11 @@ impl Core {
                 return;
             }
         };
-        let Some(slot_id) = self.reserve(id) else {
+        let max_recordings = policy::max_concurrent_recordings(&settings);
+        let Some(slot_id) = self.reserve(id, max_recordings) else {
+            if max_recordings > 0 {
+                self.reschedule(id, policy::FFMPEG_WAIT.min(interval));
+            }
             return;
         };
         // 占位之后再核对一次：检测到开播之后、占位之前，用户可能已经暂停监控、改成仅通知
@@ -688,9 +692,12 @@ impl Core {
     }
 
     /// 为任务占一个录制位置。已有录制或正在退出时返回 `None`。
-    fn reserve(&self, id: TaskId) -> Option<u64> {
+    fn reserve(&self, id: TaskId, max_recordings: usize) -> Option<u64> {
         let mut state = self.lock();
-        if state.shutting_down || state.slots.contains_key(&id) {
+        if state.shutting_down
+            || state.slots.contains_key(&id)
+            || (max_recordings > 0 && state.slots.len() >= max_recordings)
+        {
             return None;
         }
         state.next_slot += 1;

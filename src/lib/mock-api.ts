@@ -602,6 +602,7 @@ const defaultSettings: Settings = {
   live_save_path: "C:\\Users\\me\\Videos\\录播宝",
   loop_time_seconds: 180,
   platform_max_concurrent_requests: 3,
+  max_concurrent_recordings: 0,
   video_format: "TS",
   record_quality: "OD",
   segmented_recording_enabled: true,
@@ -631,6 +632,7 @@ const defaultSettings: Settings = {
   stream_start_notification_enabled: true,
   stream_end_notification_enabled: false,
   close_window_action: "ask",
+  start_minimized_to_tray: false,
   auto_check_update: true,
 };
 
@@ -2281,6 +2283,9 @@ export function createMockBackend(): Backend {
         ytdlpPath: null,
         denoPath: null,
       };
+    },
+    async sendTestNotification() {
+      await delay(100);
     },
   };
 

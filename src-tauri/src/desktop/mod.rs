@@ -81,6 +81,20 @@ pub fn init(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     exit_on_sigterm(app);
     tray::set_tooltip(app, quit::refresh(app));
+    let start_minimized = app
+        .try_state::<Arc<TaskManager>>()
+        .and_then(|tasks| {
+            tasks
+                .settings()
+                .get("start_minimized_to_tray")
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(false);
+    if !(start_minimized && tray::available(app))
+        && let Some(window) = app.get_webview_window(MAIN_WINDOW)
+    {
+        let _ = window.show();
+    }
     Ok(())
 }
 

@@ -60,6 +60,15 @@ pub fn max_concurrent(settings: &Map<String, Value>) -> usize {
         .unwrap_or(DEFAULT_MAX_CONCURRENT)
 }
 
+/// 全局同时录制数上限（设置 `max_concurrent_recordings`，0 表示不限制）。
+pub fn max_concurrent_recordings(settings: &Map<String, Value>) -> usize {
+    settings
+        .get("max_concurrent_recordings")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(0)
+}
+
 /// 这个平台要用的代理地址，规则见 [`crate::tasks::settings::proxy_for`]。
 pub fn proxy(settings: &Map<String, Value>, platform: Platform) -> Option<String> {
     crate::tasks::settings::proxy_for(settings, platform.key())
