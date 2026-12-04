@@ -65,6 +65,8 @@ pub enum UpdateErrorKind {
     NotReady,
     /// 安装失败。
     Install,
+    /// 用户取消了下载。
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -182,6 +184,7 @@ pub struct Found {
 pub struct UpdateState {
     pending: Mutex<Option<Found>>,
     downloaded: Mutex<Option<(String, Vec<u8>)>>,
+    download_cancel: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
     busy: AtomicBool,
 }
 
@@ -677,9 +680,18 @@ pub async fn download_update(app: tauri::AppHandle) -> Result<(), UpdateError> {
     {
         return Ok(());
     }
+    let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
+    *lock(&state.download_cancel) = Some(cancel_tx);
+    struct CancelGuard<'a>(&'a Mutex<Option<tokio::sync::watch::Sender<bool>>>);
+    impl Drop for CancelGuard<'_> {
+        fn drop(&mut self) {
+            *lock(self.0) = None;
+        }
+    }
+    let _cancel_guard = CancelGuard(&state.download_cancel);
     let mut last = Instant::now() - PROGRESS_INTERVAL;
     let handle = app.clone();
-    let (found, bytes) = download_with_fallback(
+    let download = download_with_fallback(
         &app,
         found,
         cfg!(debug_assertions),
@@ -695,13 +707,28 @@ pub async fn download_update(app: tauri::AppHandle) -> Result<(), UpdateError> {
                 let _ = handle.emit(PROGRESS_EVENT, progress);
             }
         },
-    )
-    .await?;
+    );
+    let (found, bytes) = tokio::select! {
+        result = download => result?,
+        _ = cancel_rx.changed() => {
+            return Err(UpdateError::new(UpdateErrorKind::Cancelled, "已取消下载"));
+        }
+    };
     let version = found.update.version.clone();
     // 兜底时换成备用接口给的更新：安装时按它的签名再校验。
     *lock(&state.pending) = Some(found);
     *lock(&state.downloaded) = Some((version, bytes));
     Ok(())
+}
+
+/// 取消正在进行的更新包下载。
+#[tauri::command]
+pub fn cancel_update_download(app: tauri::AppHandle) {
+    if let Ok(state) = state(&app)
+        && let Some(tx) = lock(&state.download_cancel).as_ref()
+    {
+        let _ = tx.send(true);
+    }
 }
 
 /// 安装下载好的更新：与退出相同地停止调度和全部录制、等文件收尾，再安装并重启。Windows 上

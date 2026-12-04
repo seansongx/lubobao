@@ -271,6 +271,8 @@ export interface Settings {
   close_window_action: CloseWindowAction;
   /** 启动时最小化到系统托盘（托盘不可用时忽略）。 */
   start_minimized_to_tray: boolean;
+  /** 自定义本地 FFmpeg 可执行文件路径，留空使用内置托管版本。 */
+  custom_ffmpeg_path: string;
   /** 启动约 10 秒后自动检查一次更新（默认开）。 */
   auto_check_update: boolean;
 }
@@ -344,7 +346,8 @@ export type UpdateErrorKind =
   | "unsupported"
   | "busy"
   | "not_ready"
-  | "install";
+  | "install"
+  | "cancelled";
 
 /** 更新命令失败时 Promise 以此对象 reject。 */
 export interface UpdateError {
@@ -587,6 +590,8 @@ export interface Backend {
   checkUpdate(): Promise<UpdateCheck>;
   /** 下载并校验签名，进度走 onUpdateProgress。签名不符时以 kind "signature" reject。 */
   downloadUpdate(): Promise<void>;
+  /** 取消正在进行的更新包下载。 */
+  cancelUpdateDownload(): Promise<void>;
   /**
    * 停止调度和全部录制、等文件收尾（quit-state 为 finishing、purpose 为 update），再安装并重启。
    * 有录制时调用前先确认。成功时应用随即退出；失败时以 kind "install" reject。
@@ -600,6 +605,8 @@ export interface Backend {
   getAppVersion(): Promise<string>;
   /** 弹出系统目录选择框，取消时返回 null。 */
   pickDirectory(options?: { title?: string; defaultPath?: string }): Promise<string | null>;
+  /** 弹出系统文件选择框，取消时返回 null。 */
+  pickFile(options?: { title?: string; defaultPath?: string }): Promise<string | null>;
   /** 用系统浏览器打开链接。 */
   openUrl(url: string): Promise<void>;
   /** 在系统文件管理器中选中应用日志 lubobao.log（还没有时打开日志目录）。 */
@@ -672,6 +679,7 @@ const tauriBackend: Backend = {
 
   checkUpdate: () => invoke("check_update"),
   downloadUpdate: () => invoke("download_update"),
+  cancelUpdateDownload: () => invoke("cancel_update_download"),
   installUpdate: () => invoke("install_update"),
   restartAfterFailedUpdate: () => invoke("restart_after_failed_update"),
   onUpdateProgress: (handler) => on("update-progress", handler),
@@ -679,6 +687,10 @@ const tauriBackend: Backend = {
   getAppVersion: () => getVersion(),
   async pickDirectory(options) {
     const picked = await openDialog({ directory: true, multiple: false, ...options });
+    return typeof picked === "string" ? picked : null;
+  },
+  async pickFile(options) {
+    const picked = await openDialog({ directory: false, multiple: false, ...options });
     return typeof picked === "string" ? picked : null;
   },
   openUrl: (url) => openerOpenUrl(url),

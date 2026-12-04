@@ -1,14 +1,16 @@
 // 组件分组：FFmpeg 的状态、版本和路径，“重新校验”和“重试安装”。状态来自 ffmpeg-status 事件。
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, RotateCw, ShieldCheck, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FolderSearch, Loader2, RotateCw, ShieldCheck, X, XCircle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { api, isCommandError, type FfmpegStatus, type YoutubeToolsSnapshot } from "@/lib/api";
 import { useFfmpegStatus } from "@/lib/use-backend";
 import { FieldRow, SettingsCard } from "@/pages/settings/fields";
+import type { SettingsController } from "@/pages/settings/use-settings";
 
 type Tone = "busy" | "ok" | "warning" | "error";
 
@@ -106,12 +108,21 @@ const toneVariant: Record<Tone, "secondary" | "default" | "outline" | "destructi
   error: "destructive",
 };
 
-export function ComponentsSection() {
+export function ComponentsSection({ ctx }: { ctx: SettingsController | null }) {
   const status = useFfmpegStatus();
   const view = describe(status);
   const [actionError, setActionError] = useState<string | null>(null);
   const [ytTools, setYtTools] = useState<YoutubeToolsSnapshot | null>(null);
   const Icon = toneIcon[view.tone];
+  const customFfmpeg = (ctx?.settings.custom_ffmpeg_path ?? "").trim();
+
+  const pickCustomFfmpeg = async () => {
+    if (!ctx) return;
+    const picked = await api.pickFile({ title: "选择 FFmpeg 可执行文件" });
+    if (picked) {
+      await ctx.save({ custom_ffmpeg_path: picked });
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -192,6 +203,35 @@ export function ComponentsSection() {
             <RotateCw aria-hidden />
             重试安装
           </Button>
+        </FieldRow>
+        <FieldRow
+          label="自定义 FFmpeg 路径"
+          description="留空时使用录播宝自动管理的内置 FFmpeg；填写本地路径后，新开始的录制和手动转 MP4 会优先使用该文件"
+          stacked
+        >
+          <Input
+            readOnly
+            value={customFfmpeg}
+            placeholder="未设置（使用内置 FFmpeg）"
+            aria-label="自定义 FFmpeg 路径"
+            title={customFfmpeg || undefined}
+            className="min-w-0 flex-1"
+          />
+          <Button type="button" variant="outline" disabled={!ctx} onClick={() => void pickCustomFfmpeg()}>
+            <FolderSearch aria-hidden />
+            选择文件
+          </Button>
+          {customFfmpeg && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!ctx}
+              onClick={() => void ctx?.save({ custom_ffmpeg_path: "" })}
+            >
+              <X aria-hidden />
+              恢复内置
+            </Button>
+          )}
         </FieldRow>
       </SettingsCard>
 

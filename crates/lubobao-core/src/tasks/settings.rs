@@ -51,6 +51,8 @@ pub fn defaults(save_dir: &Path) -> Map<String, Value> {
         "close_window_action": "ask",
         // 桌面端：启动时最小化到托盘（仅托盘可用时生效）。命令行不用。
         "start_minimized_to_tray": false,
+        // 桌面端：自定义本地 FFmpeg 可执行文件路径（留空使用内置托管版本）。
+        "custom_ffmpeg_path": "",
         // 桌面端：启动约 10 秒后检查一次更新。命令行不用。
         "auto_check_update": true,
     });

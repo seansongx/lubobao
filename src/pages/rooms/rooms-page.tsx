@@ -64,6 +64,8 @@ const groupMark: Partial<Record<StatusGroup, Parameters<typeof StatusMark>[0]["s
 const sortOptions = [
   { id: "status", label: "按状态", desc: false },
   { id: "anchor", label: "按主播名", desc: false },
+  { id: "platform", label: "按平台", desc: false },
+  { id: "createdAt", label: "按添加时间", desc: true },
   { id: "timing", label: "按已录时长", desc: true },
   { id: "size", label: "按文件大小", desc: true },
 ];

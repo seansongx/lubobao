@@ -115,7 +115,7 @@ export function SettingsPage({ focusGroup }: SettingsPageProps) {
 
   let body;
   if (group === "components") {
-    body = <ComponentsSection />;
+    body = <ComponentsSection ctx={controller} />;
   } else if (group === "about") {
     body = <AboutSection ctx={controller} />;
   } else if (controller) {

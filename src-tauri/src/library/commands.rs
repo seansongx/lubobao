@@ -251,15 +251,26 @@ pub async fn convert_library_file(
     ffmpeg: State<'_, Arc<crate::ffmpeg::FfmpegManager>>,
     path: String,
 ) -> LibraryResult<String> {
-    let ffmpeg_path = match ffmpeg.status() {
-        crate::ffmpeg::FfmpegStatus::Ready { path, .. } => path,
-        _ => {
-            return Err(LibraryError::new(
-                LibraryErrorKind::Io,
-                "FFmpeg 尚未就绪，无法转为 MP4",
-                &library_root(&manager),
-            ));
-        }
+    let custom_ffmpeg = manager
+        .settings()
+        .get("custom_ffmpeg_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_file());
+    let ffmpeg_path = match custom_ffmpeg {
+        Some(path) => path,
+        None => match ffmpeg.status() {
+            crate::ffmpeg::FfmpegStatus::Ready { path, .. } => path,
+            _ => {
+                return Err(LibraryError::new(
+                    LibraryErrorKind::Io,
+                    "FFmpeg 尚未就绪，无法转为 MP4",
+                    &library_root(&manager),
+                ));
+            }
+        },
     };
     let tasks = Arc::clone(&manager);
     let (source, reserve_bytes, delete_original, root) = blocking(&manager, move |root| {

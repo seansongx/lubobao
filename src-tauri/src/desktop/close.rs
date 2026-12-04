@@ -116,11 +116,16 @@ pub async fn resolve_close(
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         // 托盘在选择期间不会消失，但仍按当前是否可用决定。
+        // 用户已在关闭对话框里看过录制提示并明确选择「退出录播宝」，直接进入收尾退出，不再重复弹退出确认框。
         let action = match action {
             CloseAction::Tray if !tray::available(&handle) => CloseAction::Quit,
             action => action,
         };
-        perform(&handle, action);
+        if action == CloseAction::Quit {
+            quit::confirm_quit(handle);
+        } else {
+            perform(&handle, action);
+        }
     });
     saved
 }

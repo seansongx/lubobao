@@ -586,11 +586,18 @@ impl Core {
     }
 
     async fn start_recording(self: &Arc<Self>, id: TaskId, info: LiveInfo, interval: Duration) {
-        let ffmpeg = self.engine.ffmpeg_path();
         let Some(task) = self.tasks.get(id) else {
             return;
         };
         let settings = self.tasks.settings();
+        let custom_ffmpeg = settings
+            .get("custom_ffmpeg_path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_file());
+        let ffmpeg = custom_ffmpeg.or_else(|| self.engine.ffmpeg_path());
         let plan = policy::recording_request(
             &task,
             &info,

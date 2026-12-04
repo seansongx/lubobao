@@ -122,6 +122,7 @@ pub fn run() {
             desktop::logs::reveal_log_file,
             desktop::update::check_update,
             desktop::update::download_update,
+            desktop::update::cancel_update_download,
             desktop::update::install_update,
             desktop::update::restart_after_failed_update,
             library::commands::list_library,

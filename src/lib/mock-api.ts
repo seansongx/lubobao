@@ -633,6 +633,7 @@ const defaultSettings: Settings = {
   stream_end_notification_enabled: false,
   close_window_action: "ask",
   start_minimized_to_tray: false,
+  custom_ffmpeg_path: "",
   auto_check_update: true,
 };
 
@@ -2293,6 +2294,12 @@ export function createMockBackend(): Backend {
     async setAutostartEnabled(enabled) {
       await delay(100);
       return enabled;
+    },
+    async cancelUpdateDownload() {
+      // mock 预览下无真实下载流
+    },
+    async pickFile() {
+      return null;
     },
     async batchUpdateTasks(ids, options) {
       await delay(120);

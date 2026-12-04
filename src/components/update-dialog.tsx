@@ -190,7 +190,13 @@ async function startDownload(update: UpdateInfo) {
   try {
     await api.downloadUpdate();
   } catch (error) {
-    setFlow({ step: "failed", update, error: asUpdateError(error) }, true);
+    const err = asUpdateError(error);
+    if (err.kind === "cancelled") {
+      setFlow({ step: "available", update, install: "auto" }, false);
+      toast.info("已取消下载更新");
+      return;
+    }
+    setFlow({ step: "failed", update, error: err }, true);
     return;
   } finally {
     void unlisten.then((stop) => stop());
@@ -410,6 +416,9 @@ function UpdateStep({ flow: current }: { flow: VisibleUpdateFlow }) {
             ) : null}
           </div>
           <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => void api.cancelUpdateDownload()}>
+              取消下载
+            </Button>
             <Button type="button" variant="outline" onClick={later}>
               隐藏
             </Button>

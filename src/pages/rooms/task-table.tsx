@@ -85,6 +85,18 @@ const columns = helper.columns([
     sortDescFirst: true,
     meta: { className: columnClass.size },
   }),
+  helper.accessor((task) => task.platformName, {
+    id: "platform",
+    header: "平台",
+    sortFn: (a, b) => a.original.platformName.localeCompare(b.original.platformName, "zh-CN"),
+    meta: { className: "hidden" },
+  }),
+  helper.accessor((task) => task.createdAt, {
+    id: "createdAt",
+    header: "添加时间",
+    sortDescFirst: true,
+    meta: { className: "hidden" },
+  }),
 ]);
 
 /** 需要随时间刷新的格才订阅时钟；已暂停、检测中、尚未检测的行不每秒重渲染。 */
