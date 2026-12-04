@@ -94,8 +94,10 @@ lubobao-cli config set live_save_path /srv/recordings
 | 子命令 | 作用 |
 | --- | --- |
 | `run` | 前台常驻：监控直播间并自动录制 |
-| `add <链接> [--quality OD\|UHD\|HD\|SD\|LD] [--notify-only] [--note 备注] [--force]` | 添加直播间。画质缺省用设置 `record_quality`；`--notify-only` 开播时只写日志不录制；与已有任务重复时需要 `--force` |
+| `add <链接> [--quality OD\|UHD\|HD\|SD\|LD] [--notify-only] [--note 备注] [--force] [--json]` | 添加直播间。画质缺省用设置 `record_quality`；`--notify-only` 开播时只写日志不录制；与已有任务重复时需要 `--force`；用 `--file <路径>` 可从文本文件每行一条批量导入 |
+| `edit <id> [--url 链接] [--quality …] [--notify-only true\|false] [--note 备注] [--force] [--json]` | 编辑直播间配置或链接（修改链接前需先停止录制） |
 | `list [--json]` | 列出直播间：id、状态、平台、主播、画质、链接，录制中的显示正在写入的文件，需处理的显示原因 |
+| `activity [--task id] [--kind 类型] [--limit 条数] [--json]` | 查看最近动态（开播、录制、转码、脚本与失败记录）；`--kind issues` 可一次筛选失败与提醒 |
 | `pause <id…\|all>` | 暂停监控，正在录制的会停止 |
 | `resume <id…\|all>` | 恢复监控，同时清除录制失败和手动停止的状态 |
 | `remove <id…>` | 删除直播间；正在录制的要先 `stop` |
@@ -105,8 +107,10 @@ lubobao-cli config set live_save_path /srv/recordings
 | `config list [--json]` | 列出全部设置（含默认值） |
 | `config get <键>` | 读取一项设置 |
 | `config set <键> <值>` | 修改一项设置。字符串直接写；数字、布尔值和对象按 JSON 写 |
+| `config set-cookie <平台> <值> [--json]` | 增量设置单个平台的 Cookie（不影响其他平台，自动去除 `Cookie:` 前缀）；传空字符串清除该平台 |
 | `ffmpeg status [--json]` | FFmpeg 状态 |
 | `ffmpeg install` | 下载并安装 FFmpeg；已安装时重新检查 |
+| `ffmpeg reverify` | 重新校验本地 FFmpeg 哈希，不一致时自动重新下载 |
 | `shutdown` | 让正在运行的 `run` 收尾并退出（与 SIGTERM 相同，Windows 上没有 SIGTERM 时用它） |
 
 退出码：0 成功；1 执行失败，包括重复添加（加不加 `--json` 都一样），错误信息写到 stderr；2 参数或设置值无效；3 需要 `run` 但它没有运行。
@@ -122,11 +126,12 @@ lubobao-cli config set video_segment_time 3600        # 分段时长（秒）
 lubobao-cli config set convert_to_mp4 true            # 录完转 MP4
 lubobao-cli config set delete_original false          # 转完保留 TS
 lubobao-cli config set recording_space_threshold 5    # 磁盘剩余低于 5 GB 时停止录制
+lubobao-cli config set max_concurrent_recordings 4    # 同时最多录制 4 个直播间（0 为不限）
 lubobao-cli config set proxy_address 127.0.0.1:7890   # 代理
-lubobao-cli config set platform_cookies '{"douyin":"ttwid=…"}'
+lubobao-cli config set-cookie douyin 'ttwid=…'        # 增量设置单个平台 Cookie
 ```
 
-`auto_check_update`（自动检查更新）只对桌面端有效：命令行不做自动更新，这个键设了也不起作用，升级请重新下载或拉取新镜像。
+`auto_check_update`（自动检查更新）和 `start_minimized_to_tray`（启动最小化到托盘）只对桌面端有效：命令行不做自动更新，升级请重新下载或拉取新镜像。
 
 ### 日志
 

@@ -215,8 +215,21 @@ export function AddTaskDialog({ open, onOpenChange, onShowTask, onNavigate }: Ad
     if (!busy && phase.step !== "input") setPhase({ step: "input" });
   }
 
+  function handleOpenChange(next: boolean) {
+    if (busy) return;
+    if (!next) {
+      if (phase.step === "added") {
+        onShowTask(phase.task.id);
+      } else if (phase.step === "batch" && !phase.running) {
+        const firstAdded = phase.results.find((item) => item.status === "added")?.taskId;
+        if (firstAdded !== undefined) onShowTask(firstAdded);
+      }
+    }
+    onOpenChange(next);
+  }
+
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="sm:max-w-(--dialog-width)"
         onOpenAutoFocus={(event) => {

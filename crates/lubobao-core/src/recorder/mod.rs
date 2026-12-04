@@ -761,6 +761,15 @@ impl Supervisor {
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut last_disk_check = Instant::now();
         let mut stop_channel_open = true;
+        let mut segment_probe = self.segmented.then(|| {
+            let ext = self
+                .output_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("ts")
+                .to_string();
+            SegmentProbe::new(self.dir.clone(), self.stem.clone(), ext)
+        });
 
         let status = loop {
             tokio::select! {
@@ -783,13 +792,8 @@ impl Supervisor {
                     if let Some(writer) = self.subtitle.as_mut() {
                         writer.write_until(self.started_instant.elapsed().as_secs()).await;
                     }
-                    if self.segmented {
-                        state.segment_bytes =
-                            collect_files(&self.dir, &self.stem, &self.output_path, true)
-                                .await
-                                .iter()
-                                .map(|(_, size)| size)
-                                .sum();
+                    if let Some(probe) = segment_probe.as_mut() {
+                        state.segment_bytes = probe.poll_bytes().await;
                     }
                     if state.stop_cause.is_none() {
                         let stalled = self
@@ -952,6 +956,61 @@ async fn read_stderr(mut stderr: ChildStderr, lines: mpsc::UnboundedSender<Strin
     }
     if let Some(line) = splitter.finish() {
         let _ = lines.send(line);
+    }
+}
+
+/// 分段录制期间按序号递增探测已写入字节数，避免每秒全量 `read_dir` 扫描主播目录。
+struct SegmentProbe {
+    dir: PathBuf,
+    stem: String,
+    ext: String,
+    finished_bytes: u64,
+    current_index: u64,
+}
+
+impl SegmentProbe {
+    fn new(dir: PathBuf, stem: String, ext: String) -> Self {
+        Self {
+            dir,
+            stem,
+            ext,
+            finished_bytes: 0,
+            current_index: 0,
+        }
+    }
+
+    async fn poll_bytes(&mut self) -> u64 {
+        let dir = self.dir.clone();
+        let stem = self.stem.clone();
+        let ext = self.ext.clone();
+        let mut finished = self.finished_bytes;
+        let mut index = self.current_index;
+        let result = tokio::task::spawn_blocking(move || {
+            let path_of = |i: u64| dir.join(format!("{stem}_{i:03}.{ext}"));
+            // 下一段已出现时，把当前段的最终大小累加入 finished_bytes 并推进序号。
+            while let Ok(next_meta) = std::fs::metadata(path_of(index + 1)) {
+                if next_meta.is_file() {
+                    if let Ok(cur_meta) = std::fs::metadata(path_of(index)) {
+                        finished = finished.saturating_add(cur_meta.len());
+                    }
+                    index += 1;
+                } else {
+                    break;
+                }
+            }
+            let current_len = std::fs::metadata(path_of(index))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            (finished, index, finished.saturating_add(current_len))
+        })
+        .await;
+        if let Ok((next_finished, next_index, total)) = result {
+            self.finished_bytes = next_finished;
+            self.current_index = next_index;
+            total
+        } else {
+            self.finished_bytes
+        }
     }
 }
 

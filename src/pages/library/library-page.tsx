@@ -7,6 +7,8 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
   FileVideo,
   Folder,
   FolderOpen,
@@ -157,7 +159,13 @@ function compareEntries(a: LibraryEntry, b: LibraryEntry, sort: LibrarySort): nu
  * 同一次录制的多个分段前插入一行分组标题，分段缩进显示。线性复杂度：先一遍汇总各组，再一遍生成行。
  * 默认按修改时间降序且无筛选时保持同组分段相邻；自定义排序或筛选时直接按当前排序展示。
  */
-function buildRows(listed: LibraryEntry[], query: string, format: FormatFilter, sort: LibrarySort): Row[] {
+function buildRows(
+  listed: LibraryEntry[],
+  query: string,
+  format: FormatFilter,
+  sort: LibrarySort,
+  collapsedGroups: ReadonlySet<string>,
+): Row[] {
   const needle = query.trim().toLowerCase();
   const filtered = listed.filter((entry) => {
     if (needle && !entry.name.toLowerCase().includes(needle)) return false;
@@ -202,6 +210,7 @@ function buildRows(listed: LibraryEntry[], query: string, format: FormatFilter, 
       });
     }
     currentGroup = group;
+    if (group && collapsedGroups.has(group)) continue;
     rows.push({ type: "entry", entry: file, nested: group !== null });
   }
   return rows;
@@ -225,6 +234,8 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   const [query, setQuery] = useState("");
   const [format, setFormat] = useState<FormatFilter>("all");
   const [sort, setSort] = useState<LibrarySort>(DEFAULT_SORT);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const historyRef = useRef<Map<string, { scrollTop: number; selected: string[] }>>(new Map());
   const [deleting, setDeleting] = useState<{ open: boolean; entries: LibraryEntry[]; key: number }>({
     open: false,
     entries: [],
@@ -280,11 +291,17 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   }, [path, fetchListing]);
 
   const go = (target: string) => {
+    historyRef.current.set(path, {
+      scrollTop: listRef.current?.scrollTop ?? 0,
+      selected: selectedPaths,
+    });
+    const saved = historyRef.current.get(target);
     setNotice(null);
-    setSelectedPaths([]);
-    anchorPathRef.current = null;
+    setSelectedPaths(saved?.selected ?? []);
+    anchorPathRef.current = saved?.selected.at(-1) ?? null;
     setQuery("");
     setFormat("all");
+    setCollapsedGroups(new Set());
     setPath(target);
   };
 
@@ -365,7 +382,18 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   }, [active, path]);
 
   const listing = load.state === "ready" ? load.listing : load.state === "loading" ? load.previous : null;
-  const rows = useMemo(() => buildRows(listing?.entries ?? [], query, format, sort), [listing, query, format, sort]);
+  const rows = useMemo(
+    () => buildRows(listing?.entries ?? [], query, format, sort, collapsedGroups),
+    [listing, query, format, sort, collapsedGroups],
+  );
+  const toggleGroup = useCallback((groupKey: string) => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  }, []);
   const selectedSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
   const primarySelected = selectedPaths.length > 0 ? selectedPaths[selectedPaths.length - 1] : null;
   const selectedEntries = useMemo(() => {
@@ -426,12 +454,13 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
     return { offsets, entryRows };
   }, [rows]);
 
-  // 切换目录时回到顶部；跟踪列表可视区的大小。
+  // 切换目录时恢复该目录上次的滚动位置（首次进入回到顶部）；跟踪列表可视区的大小。
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    list.scrollTop = 0;
-    setScroll({ top: 0, height: list.clientHeight });
+    const savedTop = listing?.path !== undefined ? (historyRef.current.get(listing.path)?.scrollTop ?? 0) : 0;
+    list.scrollTop = savedTop;
+    setScroll({ top: list.scrollTop, height: list.clientHeight });
     const observer = new ResizeObserver(() => setScroll({ top: list.scrollTop, height: list.clientHeight }));
     observer.observe(list);
     return () => observer.disconnect();
@@ -806,7 +835,13 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
                         const index = visible.start + offset;
                         const style = { top: layout.offsets[index] };
                         return row.type === "group" ? (
-                          <GroupRow key={row.key} row={row} style={style} />
+                          <GroupRow
+                            key={row.key}
+                            row={row}
+                            style={style}
+                            collapsed={collapsedGroups.has(row.key.slice("group:".length))}
+                            onToggle={() => toggleGroup(row.key.slice("group:".length))}
+                          />
                         ) : (
                           <EntryRow
                             key={row.entry.path}
@@ -1008,13 +1043,26 @@ function CrumbSegment(props: { label: string; current: boolean; onClick: () => v
   );
 }
 
-function GroupRow({ row, style }: { row: Extract<Row, { type: "group" }>; style: CSSProperties }) {
+function GroupRow({
+  row,
+  style,
+  collapsed,
+  onToggle,
+}: {
+  row: Extract<Row, { type: "group" }>;
+  style: CSSProperties;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
   return (
     <div
       style={style}
-      className="absolute inset-x-0 grid h-8 grid-cols-[minmax(0,1fr)_88px_112px_64px] items-center gap-3 border-b bg-muted/60 px-3 text-xs text-muted-foreground"
+      onClick={onToggle}
+      title={collapsed ? "点击展开分段" : "点击折叠分段"}
+      className="absolute inset-x-0 grid h-8 cursor-default grid-cols-[minmax(0,1fr)_88px_112px_64px] items-center gap-3 border-b bg-muted/60 px-3 text-xs text-muted-foreground select-none hover:bg-accent"
     >
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 items-center gap-1.5">
+        {collapsed ? <ChevronRight className="size-3.5 shrink-0" aria-hidden /> : <ChevronDown className="size-3.5 shrink-0" aria-hidden />}
         <Layers className="size-3.5 shrink-0" aria-hidden />
         <span className="truncate" title={row.name}>
           {row.name}

@@ -347,8 +347,16 @@ impl Db<'_> {
                 detail
             ],
         )?;
+        let id = self.conn.last_insert_rowid();
+        // 每 200 条顺带裁剪一次旧动态，避免长期运行后数据库无限膨胀。
+        if id % 200 == 0 {
+            let _ = self.conn.execute(
+                "DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET 10000)",
+                [],
+            );
+        }
         Ok(ActivityEntry {
-            id: self.conn.last_insert_rowid(),
+            id,
             at,
             task_id: entry.task_id,
             anchor_name: entry.anchor_name.clone(),

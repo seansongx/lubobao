@@ -248,7 +248,7 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  const fetchPage = useCallback((target: Filter, before: number | null) => {
+  const fetchPage = useCallback((target: Filter, before: number | null, replace = false) => {
     const id = ++request.current;
     setState(before === null ? "loading" : "loadingMore");
     setError(null);
@@ -262,7 +262,7 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
       .then(
         (page) => {
           if (id !== request.current) return;
-          setItems((current) => merge(current, page.items));
+          setItems((current) => (replace ? page.items : merge(current, page.items)));
           setNextBefore(page.nextBefore);
           setState("idle");
         },
@@ -287,15 +287,14 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
     setQuery("");
   }, [focusTask]);
 
-  // 筛选变化：清空后重新读第一页。
+  // 筛选变化：保留旧列表直到新页到达再替换，避免切换筛选时闪白。
   useEffect(() => {
     filterRef.current = filter;
-    setItems([]);
     setPending([]);
     setExpandedId(null);
     setNextBefore(null);
     scrollRef.current?.scrollTo({ top: 0 });
-    fetchPage(filter, null);
+    fetchPage(filter, null, true);
   }, [filter, fetchPage]);
 
   const markFresh = useCallback((ids: number[]) => {
