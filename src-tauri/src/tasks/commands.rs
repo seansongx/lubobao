@@ -89,6 +89,19 @@ pub async fn check_tasks_now(
 }
 
 #[tauri::command]
+pub async fn batch_update_tasks(
+    manager: Manager<'_>,
+    ids: Vec<TaskId>,
+    quality: Option<lubobao_core::platforms::Quality>,
+    notify_only: Option<bool>,
+) -> CommandResult<Vec<TaskSnapshot>> {
+    blocking(&manager, move |tasks| {
+        tasks.batch_update_options(&ids, quality, notify_only)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_settings(manager: Manager<'_>) -> CommandResult<Map<String, Value>> {
     blocking(&manager, |tasks| Ok(tasks.settings())).await
 }

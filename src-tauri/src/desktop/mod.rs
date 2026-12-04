@@ -98,6 +98,31 @@ pub fn init(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// 读取当前系统的开机自动启动状态。
+#[tauri::command]
+pub fn get_autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|error| format!("无法读取开机自启状态：{error}"))
+}
+
+/// 开启或关闭系统开机自动启动。
+#[tauri::command]
+pub fn set_autostart_enabled(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    result.map_err(|error| format!("无法修改开机自启设置：{error}"))?;
+    manager
+        .is_enabled()
+        .map_err(|error| format!("无法确认开机自启状态：{error}"))
+}
+
 /// Linux 注销、关机或 `kill` 时进程收到 SIGTERM，不会有 `RunEvent::Exit`。收到后按普通退出
 /// 处理（不再确认），由调度停止录制、等文件收尾。
 #[cfg(target_os = "linux")]

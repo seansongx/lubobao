@@ -3,8 +3,8 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 
-import { api, isMockBackend, type TaskId, type TaskSnapshot } from "@/lib/api";
-import { describeError, isRecordingActive } from "@/pages/rooms/format";
+import { api, isMockBackend, type Quality, type TaskId, type TaskSnapshot } from "@/lib/api";
+import { describeError, isRecordingActive, qualityLabels } from "@/pages/rooms/format";
 
 function reportError(action: string, error: unknown) {
   const view = describeError(error);
@@ -58,6 +58,30 @@ export async function checkTasksNow(ids: TaskId[]): Promise<boolean> {
     return true;
   } catch (error) {
     reportError("立即检测", error);
+    return false;
+  }
+}
+
+export async function batchUpdateTasks(
+  ids: TaskId[],
+  options: { quality?: Quality; notifyOnly?: boolean },
+): Promise<boolean> {
+  try {
+    const result = await api.batchUpdateTasks(ids, options);
+    if (result.length === 0) {
+      toast.info("所选任务已是目标设置，无需修改");
+      return true;
+    }
+    if (options.quality !== undefined) {
+      toast.success(`已将 ${result.length} 个任务的画质改为${qualityLabels[options.quality]}`);
+    } else if (options.notifyOnly !== undefined) {
+      toast.success(
+        options.notifyOnly ? `已将 ${result.length} 个任务设为仅通知` : `已为 ${result.length} 个任务恢复自动录制`,
+      );
+    }
+    return true;
+  } catch (error) {
+    reportError("批量修改", error);
     return false;
   }
 }

@@ -37,6 +37,8 @@ getrandom = "0.3"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+trash = "5"
 
 # 主窗口的 Mica 和 WebView2 设置（desktop::window），版本与 Tauri 依赖的一致。
 [target.'cfg(windows)'.dependencies]

@@ -2287,6 +2287,25 @@ export function createMockBackend(): Backend {
     async sendTestNotification() {
       await delay(100);
     },
+    async getAutostartEnabled() {
+      return false;
+    },
+    async setAutostartEnabled(enabled) {
+      await delay(100);
+      return enabled;
+    },
+    async batchUpdateTasks(ids, options) {
+      await delay(120);
+      const updated: TaskSnapshot[] = [];
+      for (const task of tasks) {
+        if (!ids.includes(task.id)) continue;
+        if (options.quality !== undefined) task.quality = options.quality;
+        if (options.notifyOnly !== undefined) task.notifyOnly = options.notifyOnly;
+        updated.push({ ...task });
+        updatedChannel.emit({ ...task });
+      }
+      return updated;
+    },
   };
 
   (window as unknown as { __lubobaoMock: unknown }).__lubobaoMock = {

@@ -524,6 +524,8 @@ export interface Backend {
   startRecording(ids: TaskId[]): Promise<TaskSnapshot[]>;
   /** 立即检测一次直播状态（覆盖等待开播、需处理、重试中、仅通知）。 */
   checkTasksNow(ids: TaskId[]): Promise<TaskSnapshot[]>;
+  /** 批量修改任务的画质或「仅通知」开关。 */
+  batchUpdateTasks(ids: TaskId[], options: { quality?: Quality; notifyOnly?: boolean }): Promise<TaskSnapshot[]>;
   getSettings(): Promise<Settings>;
   /** 后端的默认值（settings.rs），“恢复默认值”用。保存目录是本机的默认目录。 */
   getSettingDefaults(): Promise<Settings>;
@@ -556,8 +558,8 @@ export interface Backend {
   revealLibraryItem(path: string): Promise<void>;
   /** 手动创建当前设置的录像根目录。 */
   createLibraryRoot(): Promise<void>;
-  /** 删除录像目录下的若干文件或子文件夹（禁止删除正在录制中的文件）。 */
-  deleteLibraryItems(paths: string[]): Promise<string[]>;
+  /** 删除录像目录下的若干文件或子文件夹（默认移入系统回收站，permanent 为 true 时永久删除）。 */
+  deleteLibraryItems(paths: string[], permanent?: boolean): Promise<string[]>;
   /** 重命名录像目录下的单个文件或子文件夹。 */
   renameLibraryItem(path: string, newName: string): Promise<string>;
   /** 手动将单个 TS/FLV 文件补转为 MP4，返回生成的文件名。 */
@@ -576,6 +578,10 @@ export interface Backend {
   getYoutubeToolsStatus(): Promise<YoutubeToolsSnapshot | null>;
   /** 发送一条测试系统通知，用于验证系统通知权限。 */
   sendTestNotification(): Promise<void>;
+  /** 读取系统开机自动启动状态。 */
+  getAutostartEnabled(): Promise<boolean>;
+  /** 开启或关闭系统开机自动启动。 */
+  setAutostartEnabled(enabled: boolean): Promise<boolean>;
 
   /** 检查更新。发现新版本时后端记下，供 downloadUpdate 使用。失败时以 UpdateError reject。 */
   checkUpdate(): Promise<UpdateCheck>;
@@ -626,6 +632,12 @@ const tauriBackend: Backend = {
   stopRecording: (ids) => invoke("stop_recording", { ids }),
   startRecording: (ids) => invoke("start_recording", { ids }),
   checkTasksNow: (ids) => invoke("check_tasks_now", { ids }),
+  batchUpdateTasks: (ids, options) =>
+    invoke("batch_update_tasks", {
+      ids,
+      quality: options.quality ?? null,
+      notifyOnly: options.notifyOnly ?? null,
+    }),
   getSettings: () => invoke("get_settings"),
   getSettingDefaults: () => invoke("get_setting_defaults"),
   updateSettings: (values) => invoke("update_settings", { values }),
@@ -643,7 +655,8 @@ const tauriBackend: Backend = {
   openLibraryFolder: (path) => invoke("open_library_folder", { path }),
   revealLibraryItem: (path) => invoke("reveal_library_item", { path }),
   createLibraryRoot: () => invoke("create_library_root"),
-  deleteLibraryItems: (paths) => invoke("delete_library_items", { paths }),
+  deleteLibraryItems: (paths, permanent) =>
+    invoke("delete_library_items", { paths, permanent: permanent ?? false }),
   renameLibraryItem: (path, newName) => invoke("rename_library_item", { path, newName }),
   convertLibraryFile: (path) => invoke("convert_library_file", { path }),
   clearActivity: (taskId) => invoke("clear_activity", { taskId: taskId ?? null }),
@@ -654,6 +667,8 @@ const tauriBackend: Backend = {
     invoke("import_backup", { payload, importSettings, importTasks }),
   getYoutubeToolsStatus: () => invoke("get_youtube_tools_status"),
   sendTestNotification: () => invoke("send_test_notification"),
+  getAutostartEnabled: () => invoke("get_autostart_enabled"),
+  setAutostartEnabled: (enabled) => invoke("set_autostart_enabled", { enabled }),
 
   checkUpdate: () => invoke("check_update"),
   downloadUpdate: () => invoke("download_update"),

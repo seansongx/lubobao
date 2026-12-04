@@ -1011,6 +1011,35 @@ export function NotifySection({ ctx }: SectionProps) {
   const { settings } = ctx;
   const off = !settings.system_notification_enabled;
   const [testingNotify, setTestingNotify] = useState(false);
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+  const [autostartError, setAutostartError] = useState<string | undefined>();
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .getAutostartEnabled()
+      .then((value) => {
+        if (alive) setAutostart(value);
+      })
+      .catch(() => {
+        if (alive) setAutostart(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const toggleAutostart = async (next: boolean) => {
+    setAutostartError(undefined);
+    setAutostart(next);
+    try {
+      const actual = await api.setAutostartEnabled(next);
+      setAutostart(actual);
+    } catch (error) {
+      setAutostart(!next);
+      setAutostartError(String(error));
+    }
+  };
 
   const sendTest = async () => {
     if (testingNotify) return;
@@ -1038,6 +1067,14 @@ export function NotifySection({ ctx }: SectionProps) {
         options={closeWindowOptions}
         error={ctx.errors.close_window_action}
         onChange={(value) => bind(ctx, "close_window_action").save(value as Settings["close_window_action"])}
+      />
+      <SwitchField
+        label="开机自动启动"
+        description="登录系统后自动启动录播宝"
+        checked={autostart ?? false}
+        disabled={autostart === null}
+        error={autostartError}
+        onChange={(value) => void toggleAutostart(value)}
       />
       <SwitchField
         label="启动时最小化到托盘"

@@ -3,6 +3,7 @@ import type { RowSelectionState, SortingState, Updater } from "@tanstack/react-t
 import {
   AlertTriangle,
   ArrowDownWideNarrow,
+  Bell,
   Loader2,
   ArrowUpNarrowWide,
   Pause,
@@ -25,7 +26,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { TaskId, TaskSnapshot } from "@/lib/api";
+import type { Quality, TaskId, TaskSnapshot } from "@/lib/api";
 import { useAppCommand } from "@/lib/app-commands";
 import { isEditable } from "@/lib/native-behavior";
 import { hasModifier, withShortcut } from "@/lib/platform";
@@ -41,7 +42,7 @@ import {
   type RoomsView,
   type StatusGroup,
 } from "@/pages/rooms/rooms-view";
-import { canCheckNow, checkTasksNow, setMonitoring, stopRecordings } from "@/pages/rooms/task-actions";
+import { batchUpdateTasks, canCheckNow, checkTasksNow, setMonitoring, stopRecordings } from "@/pages/rooms/task-actions";
 import { TaskContextMenu } from "@/pages/rooms/task-context-menu";
 import { TaskInspector } from "@/pages/rooms/task-inspector";
 import { StatusMark } from "@/pages/rooms/task-status";
@@ -213,6 +214,26 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
     setBatchBusy(false);
     if (ok) unselect(ids);
   }
+
+  async function batchSetQuality(quality: Quality) {
+    const ids = selected.map((task) => task.id);
+    if (ids.length === 0) return;
+    setBatchBusy(true);
+    const ok = await batchUpdateTasks(ids, { quality });
+    setBatchBusy(false);
+    if (ok) unselect(ids);
+  }
+
+  async function batchSetNotifyOnly(notifyOnly: boolean) {
+    const ids = selected.map((task) => task.id);
+    if (ids.length === 0) return;
+    setBatchBusy(true);
+    const ok = await batchUpdateTasks(ids, { notifyOnly });
+    setBatchBusy(false);
+    if (ok) unselect(ids);
+  }
+
+  const allNotifyOnly = selected.length > 0 && selected.every((task) => task.notifyOnly);
 
   const checkableSelectedCount = selected.filter(canCheckNow).length;
   const recordingSelectedCount = selected.filter((task) => task.record.state === "recording").length;
@@ -477,6 +498,33 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
                     <Button variant="ghost" size="sm" onClick={() => void batchMonitoring(false)} disabled={batchBusy}>
                       <Pause aria-hidden />
                       暂停
+                    </Button>
+                    <Select
+                      value=""
+                      disabled={batchBusy}
+                      onValueChange={(value) => void batchSetQuality(value as Quality)}
+                    >
+                      <SelectTrigger size="sm" className="w-20" aria-label="批量修改画质">
+                        <SelectValue placeholder="画质" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="OD">原画</SelectItem>
+                          <SelectItem value="UHD">超清</SelectItem>
+                          <SelectItem value="HD">高清</SelectItem>
+                          <SelectItem value="SD">标清</SelectItem>
+                          <SelectItem value="LD">流畅</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void batchSetNotifyOnly(!allNotifyOnly)}
+                      disabled={batchBusy}
+                    >
+                      <Bell aria-hidden />
+                      {allNotifyOnly ? "恢复录制" : "仅通知"}
                     </Button>
                     <Tooltip>
                       <TooltipTrigger asChild>

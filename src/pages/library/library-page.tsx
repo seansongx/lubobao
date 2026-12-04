@@ -49,6 +49,8 @@ import {
 } from "@/components/ui/breadcrumb";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -1343,6 +1345,7 @@ function DeleteLibraryDialog({
   onDeleted: (removed: string[]) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [permanent, setPermanent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const recordingEntries = entries.filter((entry) => entry.recording);
   const deletableEntries = entries.filter((entry) => !entry.recording);
@@ -1355,9 +1358,12 @@ function DeleteLibraryDialog({
     setBusy(true);
     setError(null);
     try {
-      const removed = await api.deleteLibraryItems(deletableEntries.map((entry) => entry.path));
+      const removed = await api.deleteLibraryItems(
+        deletableEntries.map((entry) => entry.path),
+        permanent,
+      );
       onDeleted(removed);
-      toast.success(`已永久删除 ${removed.length} 项`);
+      toast.success(permanent ? `已永久删除 ${removed.length} 项` : `已将 ${removed.length} 项移入回收站`);
       onOpenChange(false);
     } catch (reason) {
       setError(toLibraryError(reason).message);
@@ -1371,7 +1377,7 @@ function DeleteLibraryDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            永久删除 {entries.length === 1 ? entries[0].name : `${entries.length} 项`}？
+            {permanent ? "永久删除" : "移入回收站"} {entries.length === 1 ? entries[0].name : `${entries.length} 项`}？
           </AlertDialogTitle>
           <AlertDialogDescription>
             {entries.length > 1 && (
@@ -1380,9 +1386,22 @@ function DeleteLibraryDialog({
                 {more}。
               </span>
             )}
-            此操作会直接从磁盘永久删除{hasDir ? "所选文件夹及其内部全部文件" : "所选文件"}，不经过回收站且无法恢复。
+            {permanent
+              ? `此操作会直接从磁盘永久删除${hasDir ? "所选文件夹及其内部全部文件" : "所选文件"}，不经过回收站且无法恢复。`
+              : `${hasDir ? "所选文件夹及其内部文件" : "所选文件"}将被移入系统回收站，可在回收站中恢复。`}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="delete-library-permanent"
+            checked={permanent}
+            onCheckedChange={(value) => setPermanent(value === true)}
+            disabled={busy}
+          />
+          <Label htmlFor="delete-library-permanent" className="text-xs font-normal text-muted-foreground">
+            跳过回收站，永久删除（网络盘不支持回收站时可勾选）
+          </Label>
+        </div>
         {recordingEntries.length > 0 && (
           <div
             role="alert"
@@ -1410,8 +1429,10 @@ function DeleteLibraryDialog({
           <Button variant="destructive" onClick={() => void confirm()} disabled={busy || deletableEntries.length === 0}>
             {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
             {recordingEntries.length > 0 && deletableEntries.length > 0
-              ? `仅删除其余 ${deletableEntries.length} 项`
-              : "永久删除"}
+              ? `${permanent ? "永久删除" : "移入回收站"}其余 ${deletableEntries.length} 项`
+              : permanent
+                ? "永久删除"
+                : "移入回收站"}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

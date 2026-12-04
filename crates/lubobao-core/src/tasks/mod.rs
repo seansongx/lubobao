@@ -990,6 +990,93 @@ impl TaskManager {
         Ok(self.lock().store.db().list_activity(query)?)
     }
 
+    /// 批量修改任务的画质或「仅通知」开关（不影响链接和备注）。
+    pub fn batch_update_options(
+        &self,
+        ids: &[TaskId],
+        quality: Option<Quality>,
+        notify_only: Option<bool>,
+    ) -> CommandResult<Vec<TaskSnapshot>> {
+        if quality.is_none() && notify_only.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let mut targets = Vec::new();
+        for id in ids {
+            let Some(task) = inner.tasks.get(id) else {
+                continue;
+            };
+            let mut config = task.config.clone();
+            let mut changed = false;
+            if let Some(q) = quality
+                && config.quality != q
+            {
+                config.quality = q;
+                changed = true;
+            }
+            if let Some(no) = notify_only
+                && config.notify_only != no
+            {
+                config.notify_only = no;
+                changed = true;
+            }
+            if changed {
+                targets.push((*id, config));
+            }
+        }
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let entries = inner.store.transaction(|db| {
+            let mut list = Vec::with_capacity(targets.len());
+            for (id, config) in &targets {
+                db.update_task_config(*id, config)?;
+                let mut desc = Vec::new();
+                if let Some(q) = quality {
+                    desc.push(format!("画质改为 {}", q.label()));
+                }
+                if let Some(no) = notify_only {
+                    desc.push(
+                        if no {
+                            "改为仅通知"
+                        } else {
+                            "恢复自动录制"
+                        }
+                        .to_string(),
+                    );
+                }
+                list.push(db.insert_activity(&NewActivity {
+                    task_id: Some(*id),
+                    anchor_name: config.anchor_name.clone(),
+                    kind: ActivityKind::UserAction,
+                    message: desc.join("，"),
+                    detail: None,
+                })?);
+            }
+            Ok(list)
+        })?;
+        let mut snapshots = Vec::with_capacity(targets.len());
+        let mut events = Vec::with_capacity(targets.len() * 2);
+        for (id, config) in targets {
+            if let Some(task) = inner.tasks.get_mut(&id) {
+                task.config = config;
+                let snapshot = task.snapshot();
+                events.push(TaskEvent::Updated(Box::new(snapshot.clone())));
+                snapshots.push(snapshot);
+            }
+        }
+        for entry in entries {
+            events.push(TaskEvent::Activity(entry));
+        }
+        drop(guard);
+        self.emit_all(events);
+        if let Some(hook) = self.scheduler() {
+            hook.wake();
+        }
+        Ok(snapshots)
+    }
+
     pub fn clear_activity(&self, task_id: Option<TaskId>) -> CommandResult<u64> {
         Ok(self.lock().store.db().clear_activity(task_id)?)
     }

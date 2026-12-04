@@ -159,12 +159,12 @@ pub fn mark_recording(listing: &mut LibraryListing, root: &Path, active_files: &
     }
 }
 
-/// 删除录像目录下的若干文件或子文件夹。禁止删除根目录本身或正在录制中的文件（及包含它的目录）。
-pub fn delete_items(
+/// 校验并解析待删除的路径，禁止删除根目录本身或正在录制中的文件（及包含它的目录）。
+pub fn resolve_deletable_items(
     root: &Path,
     paths: &[String],
     active_files: &[PathBuf],
-) -> LibraryResult<Vec<String>> {
+) -> LibraryResult<Vec<(PathBuf, String)>> {
     let active_canonical: Vec<PathBuf> = active_files
         .iter()
         .filter_map(|path| fs::canonicalize(path).ok())
@@ -202,6 +202,16 @@ pub fn delete_items(
             resolved.push((target.path, target.relative));
         }
     }
+    Ok(resolved)
+}
+
+/// 删除录像目录下的若干文件或子文件夹。禁止删除根目录本身或正在录制中的文件（及包含它的目录）。
+pub fn delete_items(
+    root: &Path,
+    paths: &[String],
+    active_files: &[PathBuf],
+) -> LibraryResult<Vec<String>> {
+    let resolved = resolve_deletable_items(root, paths, active_files)?;
     let mut deleted = Vec::new();
     for (full, rel) in resolved {
         if !full.exists() {

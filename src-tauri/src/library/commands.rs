@@ -192,16 +192,39 @@ pub async fn create_library_root(manager: Manager<'_>) -> LibraryResult<()> {
     .await
 }
 
-/// 删除录像目录下的若干文件或子文件夹（禁止删除正在录制中的文件）。
+/// 删除录像目录下的若干文件或子文件夹（默认移入系统回收站，`permanent = true` 时永久删除；禁止删除正在录制中的文件）。
 #[tauri::command]
 pub async fn delete_library_items(
     manager: Manager<'_>,
     paths: Vec<String>,
+    permanent: Option<bool>,
 ) -> LibraryResult<Vec<String>> {
+    let permanent = permanent.unwrap_or(false);
     let tasks = Arc::clone(&manager);
     blocking(&manager, move |root| {
         let active = active_recording_files(&tasks);
-        super::delete_items(root, &paths, &active)
+        if permanent {
+            return super::delete_items(root, &paths, &active);
+        }
+        let resolved = super::resolve_deletable_items(root, &paths, &active)?;
+        let mut deleted = Vec::new();
+        for (full, rel) in resolved {
+            if !full.exists() {
+                deleted.push(rel);
+                continue;
+            }
+            trash::delete(&full).map_err(|error| {
+                LibraryError::new(
+                    LibraryErrorKind::Io,
+                    format!(
+                        "无法移入回收站（网络盘或部分文件系统不支持回收站，可勾选「永久删除」重试）：{error}"
+                    ),
+                    root,
+                )
+            })?;
+            deleted.push(rel);
+        }
+        Ok(deleted)
     })
     .await
 }

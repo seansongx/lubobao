@@ -49,6 +49,10 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::show_main_window(app);
         }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         // 日志紧随其后，之后各插件和 setup 里的日志都能写进文件。
         .plugin(log_plugin())
         .plugin(tauri_plugin_opener::init())
@@ -93,6 +97,7 @@ pub fn run() {
             tasks::commands::stop_recording,
             tasks::commands::start_recording,
             tasks::commands::check_tasks_now,
+            tasks::commands::batch_update_tasks,
             tasks::commands::get_settings,
             tasks::commands::get_setting_defaults,
             tasks::commands::update_settings,
@@ -112,6 +117,8 @@ pub fn run() {
             desktop::close::resolve_close,
             desktop::tray::confirm_pause_all,
             desktop::notify::send_test_notification,
+            desktop::get_autostart_enabled,
+            desktop::set_autostart_enabled,
             desktop::logs::reveal_log_file,
             desktop::update::check_update,
             desktop::update::download_update,
