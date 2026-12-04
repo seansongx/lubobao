@@ -451,6 +451,13 @@ export interface UsageSnapshot {
 
 // ---- 后端接口 ----
 
+export interface ScriptTestResult {
+  exitCode: number | null;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+}
+
 export interface Backend {
   getFfmpegStatus(): Promise<FfmpegStatus>;
   retryFfmpegInstall(): Promise<FfmpegStatus>;
@@ -509,6 +516,16 @@ export interface Backend {
   createLibraryRoot(): Promise<void>;
   /** 删除录像目录下的若干文件或子文件夹（禁止删除正在录制中的文件）。 */
   deleteLibraryItems(paths: string[]): Promise<string[]>;
+  /** 重命名录像目录下的单个文件或子文件夹。 */
+  renameLibraryItem(path: string, newName: string): Promise<string>;
+  /** 手动将单个 TS/FLV 文件补转为 MP4，返回生成的文件名。 */
+  convertLibraryFile(path: string): Promise<string>;
+  /** 清空动态；传入 taskId 时仅清空该任务的动态。 */
+  clearActivity(taskId?: TaskId): Promise<number>;
+  /** 测试代理连通性，成功时返回往返耗时（毫秒）。 */
+  testProxyConnection(address: string): Promise<number>;
+  /** 用示例环境变量测试运行录后脚本。 */
+  testPostScript(command: string): Promise<ScriptTestResult>;
 
   /** 检查更新。发现新版本时后端记下，供 downloadUpdate 使用。失败时以 UpdateError reject。 */
   checkUpdate(): Promise<UpdateCheck>;
@@ -577,6 +594,11 @@ const tauriBackend: Backend = {
   revealLibraryItem: (path) => invoke("reveal_library_item", { path }),
   createLibraryRoot: () => invoke("create_library_root"),
   deleteLibraryItems: (paths) => invoke("delete_library_items", { paths }),
+  renameLibraryItem: (path, newName) => invoke("rename_library_item", { path, newName }),
+  convertLibraryFile: (path) => invoke("convert_library_file", { path }),
+  clearActivity: (taskId) => invoke("clear_activity", { taskId: taskId ?? null }),
+  testProxyConnection: (address) => invoke("test_proxy_connection", { address }),
+  testPostScript: (command) => invoke("test_post_script", { command }),
 
   checkUpdate: () => invoke("check_update"),
   downloadUpdate: () => invoke("download_update"),

@@ -87,8 +87,8 @@ const columns = helper.columns([
   }),
 ]);
 
-/** 只有这一格订阅时钟，每秒刷新时不牵动整行和整表。 */
-function TimingCell({ task }: { task: TaskSnapshot }) {
+/** 需要随时间刷新的格才订阅时钟；已暂停、检测中、尚未检测的行不每秒重渲染。 */
+function LiveTimingCell({ task }: { task: TaskSnapshot }) {
   const now = useNow();
   const timing = describeTiming(task, now);
   const active = task.record.state === "recording" || task.record.state === "finishing";
@@ -97,6 +97,19 @@ function TimingCell({ task }: { task: TaskSnapshot }) {
       {timing.text}
     </span>
   );
+}
+
+function TimingCell({ task }: { task: TaskSnapshot }) {
+  const active = task.record.state === "recording" || task.record.state === "finishing";
+  if (!active && (task.monitoring === "paused" || task.live.state === "checking" || task.live.state === "unknown")) {
+    const timing = describeTiming(task, 0);
+    return (
+      <span className="tabular-nums text-muted-foreground" title={timing.hint}>
+        {timing.text}
+      </span>
+    );
+  }
+  return <LiveTimingCell task={task} />;
 }
 
 interface TaskRowProps {

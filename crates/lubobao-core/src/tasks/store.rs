@@ -446,6 +446,17 @@ impl Db<'_> {
         Ok(ActivityPage { items, next_before })
     }
 
+    /// 清空动态；`task_id` 为 `Some` 时仅清空该任务的动态。返回删除的条数。
+    pub fn clear_activity(&self, task_id: Option<TaskId>) -> StoreResult<u64> {
+        let deleted = match task_id {
+            Some(id) => self
+                .conn
+                .execute("DELETE FROM activity WHERE task_id = ?1", [id])?,
+            None => self.conn.execute("DELETE FROM activity", [])?,
+        };
+        Ok(deleted as u64)
+    }
+
     // ---- 设置 ----
 
     /// 用户改过的设置项。

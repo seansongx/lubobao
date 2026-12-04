@@ -10,12 +10,16 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
 
 use super::quit::{self, QuitPhase, QuitSnapshot};
+use crate::library;
 use crate::tasks::{Monitoring, TaskId, TaskManager};
 
 const TRAY_ID: &str = "main";
+const MENU_STATUS: &str = "status";
 const MENU_SHOW: &str = "show";
+const MENU_OPEN_LIBRARY: &str = "open-library";
 const MENU_PAUSE_ALL: &str = "pause-all";
 const MENU_RESUME_ALL: &str = "resume-all";
 const MENU_QUIT: &str = "quit";
@@ -33,6 +37,7 @@ pub struct PausePrompt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     ShowWindow,
+    OpenLibrary,
     PauseAll,
     ResumeAll,
     Quit,
@@ -42,6 +47,7 @@ impl TrayAction {
     fn from_menu_id(id: &str) -> Option<TrayAction> {
         match id {
             MENU_SHOW => Some(TrayAction::ShowWindow),
+            MENU_OPEN_LIBRARY => Some(TrayAction::OpenLibrary),
             MENU_PAUSE_ALL => Some(TrayAction::PauseAll),
             MENU_RESUME_ALL => Some(TrayAction::ResumeAll),
             MENU_QUIT => Some(TrayAction::Quit),
@@ -52,6 +58,7 @@ impl TrayAction {
     pub fn parse(name: &str) -> Option<TrayAction> {
         match name {
             "show" | "click" => Some(TrayAction::ShowWindow),
+            "open-library" => Some(TrayAction::OpenLibrary),
             "pause-all" => Some(TrayAction::PauseAll),
             "resume-all" => Some(TrayAction::ResumeAll),
             "quit" => Some(TrayAction::Quit),
@@ -65,6 +72,7 @@ impl TrayAction {
 pub struct TrayState {
     /// 由「全部暂停」暂停、等「全部恢复」恢复的任务。
     paused_by_tray: Mutex<Vec<TaskId>>,
+    status_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pause_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     resume_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     /// 最近一次设置的提示文字。托盘对象不提供读取接口，记在这里供调试命令查看。
@@ -89,9 +97,35 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn handle(app: &tauri::AppHandle, action: TrayAction) {
     match action {
         TrayAction::ShowWindow => super::show_main_window(app),
+        TrayAction::OpenLibrary => open_library_folder(app),
         TrayAction::PauseAll => request_pause_all(app),
         TrayAction::ResumeAll => in_background(app, resume_all),
         TrayAction::Quit => quit::request_quit(app),
+    }
+}
+
+fn open_library_folder(app: &tauri::AppHandle) {
+    let Some(tasks) = app.try_state::<Arc<TaskManager>>() else {
+        return;
+    };
+    let root = tasks
+        .settings()
+        .get("live_save_path")
+        .and_then(|value| value.as_str())
+        .map(std::path::PathBuf::from);
+    let Some(root) = root else {
+        return;
+    };
+    let path = library::absolute_root(&root);
+    if !path.is_dir() {
+        super::show_main_window(app);
+        return;
+    }
+    if let Err(error) = app
+        .opener()
+        .open_path(path.to_string_lossy().as_ref(), None::<&str>)
+    {
+        log::warn!("录播宝托盘打开录像目录失败：{error}");
     }
 }
 
@@ -196,6 +230,8 @@ fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
     let has_enabled = app
         .try_state::<Arc<TaskManager>>()
         .is_some_and(|tasks| !pause_targets(&task_monitoring(&tasks)).is_empty());
+    let tooltip = tooltip_text(QuitSnapshot::default());
+    let status = MenuItem::with_id(app, MENU_STATUS, &tooltip, false, None::<&str>)?;
     let pause = MenuItem::with_id(
         app,
         MENU_PAUSE_ALL,
@@ -207,7 +243,10 @@ fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
+            &status,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, MENU_SHOW, "显示窗口", true, None::<&str>)?,
+            &MenuItem::with_id(app, MENU_OPEN_LIBRARY, "打开录像目录", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &pause,
             &resume,
@@ -215,7 +254,6 @@ fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
             &MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?,
         ],
     )?;
-    let tooltip = tooltip_text(QuitSnapshot::default());
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(&tooltip)
         .menu(&menu)
@@ -245,6 +283,7 @@ fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let _ = tray;
     if let Some(state) = app.try_state::<TrayState>() {
+        *lock(&state.status_item) = Some(status);
         *lock(&state.pause_item) = Some(pause);
         *lock(&state.resume_item) = Some(resume);
         *lock(&state.tooltip) = tooltip;
@@ -263,7 +302,15 @@ pub fn set_tooltip<R: tauri::Runtime>(app: &tauri::AppHandle<R>, snapshot: QuitS
         let _ = tray.set_title(Some(title_text(snapshot)));
     }
     if let Some(state) = app.try_state::<TrayState>() {
-        *lock(&state.tooltip) = text;
+        *lock(&state.tooltip) = text.clone();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(state) = handle.try_state::<TrayState>()
+                && let Some(item) = lock(&state.status_item).as_ref()
+            {
+                let _ = item.set_text(&text);
+            }
+        });
     }
 }
 

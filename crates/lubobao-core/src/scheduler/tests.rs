@@ -849,19 +849,20 @@ async fn respects_the_per_platform_concurrency_limit() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn interval_changes_take_effect_from_the_next_round() {
+async fn interval_changes_shrink_pending_wait_immediately() {
     let h = harness();
     let (_, url) = h.add("1011", Reply::Offline, false);
     h.start();
     until(SHORT, "首次检测", || h.source.calls(&url).len() == 1).await;
     sleep(Duration::from_secs(10)).await;
     h.update_settings(json!({ "loop_time_seconds": 30 }));
-    until(Duration::from_secs(300), "第三次检测", || {
+    until(Duration::from_secs(120), "第三次检测", || {
         h.source.calls(&url).len() == 3
     })
     .await;
     let calls = h.source.calls(&url);
-    assert_eq!((calls[1] - calls[0]).as_secs(), 180);
+    // 在第 10 秒调小间隔为 30 秒，原定第 180 秒的检测立刻收缩到第 40 秒。
+    assert_eq!((calls[1] - calls[0]).as_secs(), 40);
     assert_eq!((calls[2] - calls[1]).as_secs(), 30);
 }
 

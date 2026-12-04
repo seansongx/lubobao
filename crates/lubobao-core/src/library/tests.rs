@@ -628,3 +628,47 @@ fn delete_items_removes_files_and_dirs_and_blocks_root_or_recording() {
     assert!(!root.join("快手").exists());
     assert!(active_file.exists());
 }
+
+#[test]
+fn rename_item_validates_name_and_blocks_recording_or_collision() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let active_file = root.join("抖音").join("live.ts");
+    let done_file = root.join("抖音").join("done.mp4");
+    let other_file = root.join("抖音").join("other.mp4");
+    write_file(&active_file, 100, 1);
+    write_file(&done_file, 50, 0);
+    write_file(&other_file, 50, 0);
+
+    // 非法名称被拒
+    assert_eq!(
+        rename_item(root, "抖音/done.mp4", "../bad.mp4", &[])
+            .unwrap_err()
+            .kind,
+        LibraryErrorKind::InvalidPath
+    );
+    // 正在录制的文件不可重命名
+    assert_eq!(
+        rename_item(
+            root,
+            "抖音/live.ts",
+            "new.ts",
+            std::slice::from_ref(&active_file)
+        )
+        .unwrap_err()
+        .kind,
+        LibraryErrorKind::InvalidTarget
+    );
+    // 重名覆盖被拒
+    assert_eq!(
+        rename_item(root, "抖音/done.mp4", "other.mp4", &[])
+            .unwrap_err()
+            .kind,
+        LibraryErrorKind::InvalidTarget
+    );
+    // 正常重命名
+    let next = rename_item(root, "抖音/done.mp4", "renamed.mp4", &[]).unwrap();
+    assert_eq!(next, "抖音/renamed.mp4");
+    assert!(!done_file.exists());
+    assert!(root.join("抖音").join("renamed.mp4").exists());
+}

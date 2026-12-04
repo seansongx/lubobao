@@ -116,3 +116,33 @@ pub async fn list_activity(
     let query = query.unwrap_or_default();
     blocking(&manager, move |tasks| tasks.list_activity(&query)).await
 }
+
+#[tauri::command]
+pub async fn clear_activity(manager: Manager<'_>, task_id: Option<TaskId>) -> CommandResult<u64> {
+    blocking(&manager, move |tasks| tasks.clear_activity(task_id)).await
+}
+
+#[tauri::command]
+pub async fn test_proxy_connection(address: String) -> CommandResult<u64> {
+    super::test_proxy_connection(&address).await
+}
+
+#[tauri::command]
+pub async fn test_post_script(
+    manager: Manager<'_>,
+    command: String,
+) -> CommandResult<lubobao_core::scheduler::script::ScriptTestResult> {
+    let dir = blocking(&manager, |tasks| {
+        let path = tasks
+            .settings()
+            .get("live_save_path")
+            .and_then(Value::as_str)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        Ok(path)
+    })
+    .await?;
+    lubobao_core::scheduler::script::test_run(&command, &dir)
+        .await
+        .map_err(|message| CommandError::new(ErrorKind::Config, message))
+}

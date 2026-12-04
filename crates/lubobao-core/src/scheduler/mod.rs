@@ -263,7 +263,9 @@ impl Core {
     /// 与任务列表核对排期，挑出到期且未超出平台并发上限的任务，标记为检测中。
     fn plan(&self, now: Instant) -> Vec<TaskSnapshot> {
         let monitored = self.tasks.monitored();
-        let limit = policy::max_concurrent(&self.tasks.settings());
+        let settings = self.tasks.settings();
+        let limit = policy::max_concurrent(&settings);
+        let interval = policy::interval(&settings);
         let mut guard = self.lock();
         let state = &mut *guard;
         let ids: HashSet<TaskId> = monitored.iter().map(|task| task.id).collect();
@@ -289,10 +291,15 @@ impl Core {
             if task.live == LiveState::Unknown {
                 entry.next_at = now;
             }
-            if settings_changed
-                && matches!(task.live, LiveState::CheckFailed { kind, .. } if !kind.is_retryable())
-            {
-                entry.next_at = now;
+            if settings_changed {
+                if matches!(task.live, LiveState::CheckFailed { kind, .. } if !kind.is_retryable())
+                {
+                    entry.next_at = now;
+                } else if entry.failures == 0 && !entry.disk_full && entry.next_at > now + interval
+                {
+                    // 调小检测间隔时立即收缩已排期任务的等待时间。
+                    entry.next_at = now + interval;
+                }
             }
             // 录制期间不检测，录制结束后再决定。
             if state.slots.contains_key(&task.id) || task.record.is_active() {

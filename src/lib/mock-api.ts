@@ -2194,6 +2194,50 @@ export function createMockBackend(): Backend {
     },
     onClosePrompt: (handler) => closeChannel.subscribe(handler),
     onPauseAllPrompt: (handler) => pauseAllChannel.subscribe(handler),
+    async renameLibraryItem(path, newName) {
+      await delay(120);
+      const trimmed = newName.trim();
+      if (!trimmed || /[\\/:]/.test(trimmed)) {
+        throw { kind: "invalid_path", message: `文件名无效：${newName}`, root: settings.live_save_path };
+      }
+      const idx = path.lastIndexOf("/");
+      return idx < 0 ? trimmed : `${path.slice(0, idx)}/${trimmed}`;
+    },
+    async convertLibraryFile(path) {
+      await delay(500);
+      const name = path.split("/").pop() ?? path;
+      return name.replace(/\.(ts|flv)$/i, ".mp4");
+    },
+    async clearActivity(taskId) {
+      await delay(120);
+      const before = activity.length;
+      if (taskId === undefined) activity.length = 0;
+      else {
+        for (let i = activity.length - 1; i >= 0; i--) {
+          if (activity[i].taskId === taskId) activity.splice(i, 1);
+        }
+      }
+      return before - activity.length;
+    },
+    async testProxyConnection(address) {
+      await delay(250);
+      if (!address.trim()) {
+        throw { kind: "invalid_input", message: "代理地址不能为空" };
+      }
+      return 128;
+    },
+    async testPostScript(command) {
+      await delay(250);
+      if (!command.trim()) {
+        throw { kind: "config", message: "脚本命令不能为空" };
+      }
+      return {
+        exitCode: 0,
+        timedOut: false,
+        stdout: `[mock] 已执行：${command}\nLUBOBAO_TEST=1`,
+        stderr: "",
+      };
+    },
   };
 
   (window as unknown as { __lubobaoMock: unknown }).__lubobaoMock = {

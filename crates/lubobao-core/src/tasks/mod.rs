@@ -990,6 +990,10 @@ impl TaskManager {
         Ok(self.lock().store.db().list_activity(query)?)
     }
 
+    pub fn clear_activity(&self, task_id: Option<TaskId>) -> CommandResult<u64> {
+        Ok(self.lock().store.db().clear_activity(task_id)?)
+    }
+
     // ---- 设置 ----
 
     /// 默认值与用户设置合并后的完整设置。
@@ -1191,4 +1195,46 @@ pub fn open_in(
         Store::open(&db_path).map_err(|error| format!("{error}\n数据库：{}", db_path.display()))?;
     TaskManager::open(store, save_dir, listener)
         .map_err(|error| format!("{}\n数据库：{}", error.message, db_path.display()))
+}
+
+/// 探测代理连通性，成功时返回往返耗时（毫秒）。
+pub async fn test_proxy_connection(address: &str) -> CommandResult<u64> {
+    let trimmed = address.trim();
+    if trimmed.is_empty() {
+        return Err(CommandError::new(
+            ErrorKind::InvalidInput,
+            "代理地址不能为空",
+        ));
+    }
+    let url = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let proxy = reqwest::Proxy::all(&url).map_err(|error| {
+        CommandError::new(
+            ErrorKind::InvalidInput,
+            format!("代理地址格式无效：{error}"),
+        )
+    })?;
+    let client = reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|error| {
+            CommandError::new(ErrorKind::Network, format!("创建代理客户端失败：{error}"))
+        })?;
+    let started = std::time::Instant::now();
+    let response = client
+        .get("https://cp.cloudflare.com/")
+        .send()
+        .await
+        .map_err(|error| CommandError::new(ErrorKind::Network, format!("代理连接失败：{error}")))?;
+    if !response.status().is_success() && !response.status().is_redirection() {
+        return Err(CommandError::new(
+            ErrorKind::Network,
+            format!("代理返回异常状态码：{}", response.status()),
+        ));
+    }
+    Ok(started.elapsed().as_millis() as u64)
 }

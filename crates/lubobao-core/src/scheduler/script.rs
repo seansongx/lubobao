@@ -20,6 +20,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
@@ -351,6 +352,90 @@ enum Run {
     TimedOut { stderr: String },
     Cancelled,
     SpawnFailed(io::Error),
+}
+
+/// 测试运行录后脚本的结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptTestResult {
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// 用示例环境变量测试运行一次录后脚本（超时 15 秒，附带 `LUBOBAO_TEST=1`）。
+pub async fn test_run(script: &str, dir: &Path) -> Result<ScriptTestResult, String> {
+    let trimmed = script.trim();
+    if trimmed.is_empty() {
+        return Err("脚本命令不能为空".into());
+    }
+    let work_dir = if dir.is_dir() {
+        dir.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    };
+    let sample_file = work_dir.join("示例主播_2026-12-04_20-00-00.mp4");
+    let vars = ScriptVars {
+        anchor: "示例主播".into(),
+        platform: "抖音".into(),
+        title: "测试直播间".into(),
+        room_url: "https://live.douyin.com/123456".into(),
+    };
+    let mut env = environment(std::slice::from_ref(&sample_file), &work_dir, &vars);
+    env.push(("LUBOBAO_TEST", OsString::from("1")));
+
+    let mut cmd = shell(trimmed);
+    cmd.current_dir(&work_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for (key, value) in &env {
+        cmd.env(key, value);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| format!("无法启动命令行：{error}"))?;
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let stdout_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(reader) = stdout.take() {
+            let mut limited = reader.take(STDERR_LIMIT as u64);
+            let _ = limited.read_to_end(&mut buf).await;
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(reader) = stderr.take() {
+            let mut limited = reader.take(STDERR_LIMIT as u64);
+            let _ = limited.read_to_end(&mut buf).await;
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+
+    let test_timeout = Duration::from_secs(15);
+    match tokio::time::timeout(test_timeout, child.wait()).await {
+        Ok(Ok(status)) => Ok(ScriptTestResult {
+            exit_code: status.code(),
+            timed_out: false,
+            stdout: stdout_task.await.unwrap_or_default(),
+            stderr: stderr_task.await.unwrap_or_default(),
+        }),
+        Ok(Err(error)) => Err(format!("等待脚本退出失败：{error}")),
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Ok(ScriptTestResult {
+                exit_code: None,
+                timed_out: true,
+                stdout: stdout_task.await.unwrap_or_default(),
+                stderr: stderr_task.await.unwrap_or_default(),
+            })
+        }
+    }
 }
 
 /// 交给系统命令行执行的命令。

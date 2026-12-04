@@ -22,6 +22,7 @@ import {
   Search,
   Square,
   SquareTerminal,
+  Trash2,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -31,6 +32,15 @@ import { dayKey, formatClock, formatDateTime, formatDay, formatDuration } from "
 import type { FocusRequest, Navigate } from "@/components/navigation";
 import { usePageActive } from "@/components/page-activity";
 import { PageHeader } from "@/components/page-header";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import {
@@ -226,6 +236,8 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
   const [items, setItems] = useState<ActivityEntry[]>([]);
   const [pending, setPending] = useState<ActivityEntry[]>([]);
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [state, setState] = useState<LoadState>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -377,41 +389,70 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
   }, [visibleItems]);
 
   const filtered = filter.taskId !== null || filter.kind !== null || needle.length > 0;
+  const clearTargetName = filter.taskId !== null ? taskById.get(filter.taskId)?.anchorName : null;
+
+  const confirmClearActivity = async () => {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      const removed = await api.clearActivity(filter.taskId ?? undefined);
+      setItems([]);
+      setPending([]);
+      setExpandedId(null);
+      setNextBefore(null);
+      setConfirmClear(false);
+      toast.success(removed > 0 ? `已清空 ${removed} 条动态` : "没有可清空的动态");
+    } catch (reason) {
+      toast.error("清空动态失败", { description: String((reason as { message?: unknown })?.message ?? reason) });
+    } finally {
+      setClearing(false);
+    }
+  };
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <PageHeader
         title="动态"
         actions={
-          <InputGroup className="w-[200px] min-w-[140px] shrink">
-            <InputGroupAddon>
-              <Search aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              data-search-input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  if (query) setQuery("");
-                  else event.currentTarget.blur();
-                }
-              }}
-              placeholder="搜索已加载动态"
-              aria-label="搜索已加载动态"
-              title={withShortcut("搜索", "F")}
-              spellCheck={false}
-              autoComplete="off"
-            />
-            {query && (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton size="icon-xs" aria-label="清除搜索" onClick={() => setQuery("")}>
-                  <X aria-hidden />
-                </InputGroupButton>
+          <>
+            <InputGroup className="w-[200px] min-w-[140px] shrink">
+              <InputGroupAddon>
+                <Search aria-hidden />
               </InputGroupAddon>
-            )}
-          </InputGroup>
+              <InputGroupInput
+                data-search-input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    if (query) setQuery("");
+                    else event.currentTarget.blur();
+                  }
+                }}
+                placeholder="搜索已加载动态"
+                aria-label="搜索已加载动态"
+                title={withShortcut("搜索", "F")}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              {query && (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton size="icon-xs" aria-label="清除搜索" onClick={() => setQuery("")}>
+                    <X aria-hidden />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+            <Button
+              variant="outline"
+              disabled={items.length === 0 && pending.length === 0}
+              onClick={() => setConfirmClear(true)}
+            >
+              <Trash2 aria-hidden />
+              清空
+            </Button>
+          </>
         }
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-(--page-pad) pt-2.5">
@@ -545,6 +586,25 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
           </>
         )}
       </div>
+      <AlertDialog open={confirmClear} onOpenChange={(next) => !clearing && setConfirmClear(next)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {filter.taskId !== null ? `清空「${clearTargetName || "该任务"}」的动态？` : "清空全部动态记录？"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              清空后历史动态将无法恢复，不影响直播间任务和已录制的录像文件。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={clearing}>取消</AlertDialogCancel>
+            <Button variant="destructive" disabled={clearing} onClick={() => void confirmClearActivity()}>
+              {clearing ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
+              清空
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

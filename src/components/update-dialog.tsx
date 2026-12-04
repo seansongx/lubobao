@@ -31,6 +31,25 @@ import { Markdown } from "@/pages/settings/markdown";
 const AUTO_CHECK_DELAY_MS = 10_000;
 /** 之后每隔多久再检查一次（常驻托盘的用户也能收到更新）。 */
 const AUTO_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const SKIPPED_VERSION_KEY = "lubobao.skippedUpdateVersion";
+
+function getSkippedVersion(): string | null {
+  try {
+    return window.localStorage.getItem(SKIPPED_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function skipVersion(version: string) {
+  try {
+    window.localStorage.setItem(SKIPPED_VERSION_KEY, version);
+  } catch {
+    // 忽略存储不可用
+  }
+  setFlow({ step: "idle" }, false);
+  toast.info(`已跳过 v${version}，可在 设置 → 关于 手动检查更新`);
+}
 
 export type UpdateFlow =
   | { step: "idle" }
@@ -113,13 +132,17 @@ export function updateBusy(current: UpdateFlow = flow) {
  * 只在发现新版本时打扰用户。
  */
 export async function checkForUpdates({ manual }: { manual: boolean }) {
-  // 正在后台下载时，手动点击直接重新打开进度框；已下载就绪时直接触发安装。
+  // 正在后台下载时，手动点击直接重新打开进度框；已下载就绪时直接触发安装；已有待看新版本时直接弹窗。
   if (flow.step === "downloading") {
     if (manual) openUpdateDialog();
     return;
   }
   if (flow.step === "ready") {
     if (manual) void installReadyUpdate();
+    return;
+  }
+  if (flow.step === "available" && manual) {
+    openUpdateDialog();
     return;
   }
   // 自动检查不打断已经打开的对话框；手动检查重新检查一次。
@@ -130,6 +153,21 @@ export async function checkForUpdates({ manual }: { manual: boolean }) {
     if (result.status === "upToDate") {
       setFlow({ step: "idle" }, false);
       if (manual) toast.success(`已是最新版本（v${result.currentVersion}）`);
+      return;
+    }
+    if (!manual && !result.update.mandatory && getSkippedVersion() === result.update.version) {
+      setFlow({ step: "idle" }, false);
+      return;
+    }
+    if (!manual && !result.update.mandatory) {
+      // 非强制更新自动检查时不直接弹模态框打断操作，改为侧栏提示 + 轻量通知。
+      setFlow({ step: "available", update: result.update, install: result.install }, false);
+      toast.info(`发现新版本 v${result.update.version}`, {
+        action: {
+          label: "查看更新",
+          onClick: () => openUpdateDialog(),
+        },
+      });
       return;
     }
     setFlow({ step: "available", update: result.update, install: result.install }, true);
@@ -192,8 +230,8 @@ function locked(current: UpdateFlow = flow) {
 
 function later() {
   if (locked()) return;
-  if (flow.step === "downloading") {
-    // 后台继续下载，只收起对话框，保持前后端状态一致。
+  if (flow.step === "downloading" || flow.step === "available") {
+    // 后台继续下载或保留可用更新提示，只收起对话框。
     dialogOpen = false;
     notify();
     return;
@@ -316,6 +354,11 @@ function UpdateStep({ flow: current }: { flow: VisibleUpdateFlow }) {
           <>
             <p className="m-0 text-(length:--text-dense) text-muted-foreground">当前安装方式（例如 deb 包）不支持应用内更新，请到官网下载新版本。</p>
             <DialogFooter>
+              {!current.update.mandatory && (
+                <Button type="button" variant="ghost" onClick={() => skipVersion(current.update.version)}>
+                  跳过此版本
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={later}>
                 稍后
               </Button>
@@ -335,6 +378,11 @@ function UpdateStep({ flow: current }: { flow: VisibleUpdateFlow }) {
       }
       return (
         <DialogFooter>
+          {!current.update.mandatory && (
+            <Button type="button" variant="ghost" onClick={() => skipVersion(current.update.version)}>
+              跳过此版本
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={later}>
             稍后
           </Button>

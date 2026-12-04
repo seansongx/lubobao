@@ -15,6 +15,7 @@ import {
   Layers,
   Copy,
   Loader2,
+  Pencil,
   Play,
   RotateCw,
   Search,
@@ -53,6 +54,15 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -220,6 +230,11 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
     entries: [],
     key: 0,
   });
+  const [renaming, setRenaming] = useState<{ open: boolean; entry: LibraryEntry | null; key: number }>({
+    open: false,
+    entry: null,
+    key: 0,
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const [defaultSavePath, setDefaultSavePath] = useState<string | null>(null);
   const [creatingRoot, setCreatingRoot] = useState(false);
@@ -363,6 +378,25 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
     if (entries.length === 0) return;
     setDeleting((current) => ({ open: true, entries, key: current.key + 1 }));
   }, []);
+
+  const openRename = useCallback((entry: LibraryEntry) => {
+    setRenaming((current) => ({ open: true, entry, key: current.key + 1 }));
+  }, []);
+
+  const convertToMp4 = (entry: LibraryEntry) => {
+    const id = toast.loading(`正在将 ${entry.name} 转为 MP4…`);
+    api.convertLibraryFile(entry.path).then(
+      (outputName) => {
+        toast.success(`已转为 MP4：${outputName}`, { id });
+        fetchListing(path);
+        refreshDiskSpace();
+        refreshUsage();
+      },
+      (error: unknown) => {
+        toast.error("转为 MP4 失败", { id, description: toLibraryError(error).message });
+      },
+    );
+  };
 
   useAppCommand("delete-selection", () => {
     if (selectedEntries.length === 0) return false;
@@ -802,7 +836,17 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
                             <FolderSearch aria-hidden />
                             在文件夹中显示
                           </ContextMenuItem>
+                          {menuEntry.kind === "file" && /\.(ts|flv)$/i.test(menuEntry.name) && !menuEntry.recording && (
+                            <ContextMenuItem onSelect={() => convertToMp4(menuEntry)}>
+                              <FileVideo aria-hidden />
+                              转为 MP4
+                            </ContextMenuItem>
+                          )}
                           <ContextMenuSeparator />
+                          <ContextMenuItem disabled={menuEntry.recording} onSelect={() => openRename(menuEntry)}>
+                            <Pencil aria-hidden />
+                            重命名…
+                          </ContextMenuItem>
                           <ContextMenuItem onSelect={() => void copyPath(root, menuEntry.path)}>
                             <Copy aria-hidden />
                             复制路径
@@ -873,6 +917,18 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
           fetchListing(path);
           refreshDiskSpace();
           refreshUsage();
+        }}
+      />
+
+      <RenameLibraryDialog
+        key={"rename-library-" + renaming.key}
+        entry={renaming.entry}
+        open={renaming.open}
+        onOpenChange={(open) => setRenaming((current) => ({ ...current, open }))}
+        onRenamed={(nextPath) => {
+          setSelectedPaths([nextPath]);
+          anchorPathRef.current = nextPath;
+          fetchListing(path);
         }}
       />
     </section>
@@ -1312,5 +1368,90 @@ function DeleteLibraryDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+function RenameLibraryDialog({
+  entry,
+  open,
+  onOpenChange,
+  onRenamed,
+}: {
+  entry: LibraryEntry | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRenamed: (nextPath: string) => void;
+}) {
+  const [name, setName] = useState(entry?.name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit() {
+    if (!entry || busy) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("名称不能为空");
+      return;
+    }
+    if (trimmed === entry.name) {
+      onOpenChange(false);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const nextPath = await api.renameLibraryItem(entry.path, trimmed);
+      toast.success(`已重命名为 ${trimmed}`);
+      onRenamed(nextPath);
+      onOpenChange(false);
+    } catch (reason) {
+      setError(toLibraryError(reason).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open && entry !== null} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <DialogContent className="sm:max-w-md">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+          className="flex flex-col gap-4"
+        >
+          <DialogHeader>
+            <DialogTitle>重命名{entry?.kind === "dir" ? "文件夹" : "文件"}</DialogTitle>
+            <DialogDescription>修改「{entry?.name}」的名称。</DialogDescription>
+          </DialogHeader>
+          <Input
+            autoFocus
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              setError(null);
+            }}
+            disabled={busy}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          {error && (
+            <p role="alert" className="m-0 text-xs text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+              取消
+            </Button>
+            <Button type="submit" disabled={busy || !name.trim()}>
+              {busy && <Loader2 className="animate-spin" aria-hidden />}
+              保存
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

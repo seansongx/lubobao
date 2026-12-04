@@ -219,6 +219,80 @@ pub fn delete_items(
     Ok(deleted)
 }
 
+/// 重命名录像目录下的单个文件或子文件夹。禁止重命名根目录、正在录制的文件（及父目录）或覆盖已有文件。
+pub fn rename_item(
+    root: &Path,
+    path: &str,
+    new_name: &str,
+    active_files: &[PathBuf],
+) -> LibraryResult<String> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains(['/', '\\', '\0', ':'])
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err(LibraryError::new(
+            LibraryErrorKind::InvalidPath,
+            format!("文件名无效：{new_name}"),
+            root,
+        ));
+    }
+    let target = resolve_file(root, path, false)?;
+    if target.relative.is_empty() {
+        return Err(LibraryError::new(
+            LibraryErrorKind::InvalidTarget,
+            "不能重命名录像根目录本身",
+            root,
+        ));
+    }
+    let active_canonical: Vec<PathBuf> = active_files
+        .iter()
+        .filter_map(|file| fs::canonicalize(file).ok())
+        .collect();
+    let is_active = if target.path.is_dir() {
+        active_canonical
+            .iter()
+            .any(|file| file.starts_with(&target.canonical))
+    } else {
+        active_canonical
+            .iter()
+            .any(|file| file == &target.canonical)
+    };
+    if is_active {
+        return Err(LibraryError::new(
+            LibraryErrorKind::InvalidTarget,
+            format!("{} 正在录制中，请先停止录制后再重命名", target.relative),
+            root,
+        ));
+    }
+    let Some(parent) = target.path.parent() else {
+        return Err(LibraryError::new(
+            LibraryErrorKind::InvalidTarget,
+            "无法定位上级目录",
+            root,
+        ));
+    };
+    let dest = parent.join(trimmed);
+    if dest == target.path {
+        return Ok(target.relative);
+    }
+    if dest.exists() {
+        return Err(LibraryError::new(
+            LibraryErrorKind::InvalidTarget,
+            format!("同名项目「{trimmed}」已存在"),
+            root,
+        ));
+    }
+    fs::rename(&target.path, &dest).map_err(|error| io_error(&error, &target.path, root))?;
+    let next_relative = match target.relative.rfind('/') {
+        Some(idx) => format!("{}/{trimmed}", &target.relative[..idx]),
+        None => trimmed.to_string(),
+    };
+    Ok(next_relative)
+}
+
 /// 根目录所在磁盘的空间。只调用一次系统接口，很快，给状态栏定时刷新用。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -280,6 +280,14 @@ impl Inner {
     }
 }
 
+/// 独立转换单个 TS/FLV 文件为同名 MP4（供录像库手动补转调用）。
+pub async fn convert_file(source: &Path, options: &ConvertOptions) -> ConvertEvent {
+    let (_tx, rx) = watch::channel(false);
+    let probe: SpaceProbe = Arc::new(|path: &Path| fs4::available_space(path));
+    let noop: ConvertListener = Arc::new(|_| {});
+    convert_one(source, options, &probe, rx, &noop).await
+}
+
 /// 转换一个文件，返回最终事件（开始事件在过程中发出）。文件系统操作都放进
 /// `spawn_blocking`，保存目录在网络盘上时不会卡住异步线程。
 async fn convert_one(

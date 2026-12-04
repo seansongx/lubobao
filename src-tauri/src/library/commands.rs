@@ -205,3 +205,102 @@ pub async fn delete_library_items(
     })
     .await
 }
+
+/// 重命名录像目录下的单个文件或文件夹；禁止重命名根目录、正在录制中的条目或覆盖同名项目。
+#[tauri::command]
+pub async fn rename_library_item(
+    manager: Manager<'_>,
+    path: String,
+    new_name: String,
+) -> LibraryResult<String> {
+    let tasks = Arc::clone(&manager);
+    blocking(&manager, move |root| {
+        let active = active_recording_files(&tasks);
+        super::rename_item(root, &path, &new_name, &active)
+    })
+    .await
+}
+
+/// 手动将单个 TS/FLV 录像补转为同名 MP4（只换封装，不重新编码）。
+#[tauri::command]
+pub async fn convert_library_file(
+    manager: Manager<'_>,
+    ffmpeg: State<'_, Arc<crate::ffmpeg::FfmpegManager>>,
+    path: String,
+) -> LibraryResult<String> {
+    let ffmpeg_path = match ffmpeg.status() {
+        crate::ffmpeg::FfmpegStatus::Ready { path, .. } => path,
+        _ => {
+            return Err(LibraryError::new(
+                LibraryErrorKind::Io,
+                "FFmpeg 尚未就绪，无法转为 MP4",
+                &library_root(&manager),
+            ));
+        }
+    };
+    let tasks = Arc::clone(&manager);
+    let (source, reserve_bytes, delete_original, root) = blocking(&manager, move |root| {
+        let target = super::resolve_file(root, &path, true)?;
+        let ext = target
+            .path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if ext != "ts" && ext != "flv" {
+            return Err(LibraryError::new(
+                LibraryErrorKind::InvalidTarget,
+                "仅支持将 TS 或 FLV 录像转为 MP4",
+                root,
+            ));
+        }
+        let active = active_recording_files(&tasks);
+        let is_active = active
+            .iter()
+            .filter_map(|file| std::fs::canonicalize(file).ok())
+            .any(|file| file == target.canonical);
+        if is_active {
+            return Err(LibraryError::new(
+                LibraryErrorKind::InvalidTarget,
+                "该文件正在录制中，请先停止录制后再转为 MP4",
+                root,
+            ));
+        }
+        let settings = tasks.settings();
+        let threshold_gb = settings
+            .get("recording_space_threshold")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(2.0);
+        let reserve_bytes = (threshold_gb.max(0.0) * 1024.0 * 1024.0 * 1024.0) as u64;
+        let delete_original = settings
+            .get("delete_original")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        Ok((
+            target.path,
+            reserve_bytes,
+            delete_original,
+            root.to_path_buf(),
+        ))
+    })
+    .await?;
+
+    let options = lubobao_core::recorder::postprocess::ConvertOptions {
+        ffmpeg_path,
+        delete_original,
+        reserve_bytes,
+    };
+    match lubobao_core::recorder::postprocess::convert_file(&source, &options).await {
+        lubobao_core::recorder::postprocess::ConvertEvent::Succeeded { target, .. } => Ok(target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| target.to_string_lossy().into_owned())),
+        lubobao_core::recorder::postprocess::ConvertEvent::Failed { message, .. } => {
+            Err(LibraryError::new(LibraryErrorKind::Io, message, &root))
+        }
+        lubobao_core::recorder::postprocess::ConvertEvent::Cancelled { .. }
+        | lubobao_core::recorder::postprocess::ConvertEvent::Started { .. } => {
+            Err(LibraryError::new(LibraryErrorKind::Io, "转换已取消", &root))
+        }
+    }
+}

@@ -97,6 +97,9 @@ pub fn run() {
             tasks::commands::get_setting_defaults,
             tasks::commands::update_settings,
             tasks::commands::list_activity,
+            tasks::commands::clear_activity,
+            tasks::commands::test_proxy_connection,
+            tasks::commands::test_post_script,
             scheduler::tauri_glue::get_scheduler_status,
             desktop::quit::get_quit_state,
             desktop::quit::confirm_quit,
@@ -117,7 +120,9 @@ pub fn run() {
             library::commands::open_library_folder,
             library::commands::reveal_library_item,
             library::commands::create_library_root,
-            library::commands::delete_library_items
+            library::commands::delete_library_items,
+            library::commands::rename_library_item,
+            library::commands::convert_library_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

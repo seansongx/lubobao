@@ -1,7 +1,7 @@
 // 有设置项的分组：录制、检测、网络、平台账号、托盘与通知。键名与默认值见 src-tauri/src/tasks/settings.rs。
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, FolderOpen, FolderSearch, Search, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, FolderOpen, FolderSearch, Loader2, Play, Search, Trash2, Wifi, X } from "lucide-react";
 
 import {
   AlertDialog,
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Toggle } from "@/components/ui/toggle";
-import { api, isCommandError, type Platform, type Settings } from "@/lib/api";
+import { api, isCommandError, type Platform, type ScriptTestResult, type Settings } from "@/lib/api";
 import { platform as currentPlatform, withShortcut } from "@/lib/platform";
 import { FieldRow, NumberField, SelectField, SettingsCard, SwitchField, TextField, type SelectOption } from "@/pages/settings/fields";
 import type { SettingKey, SettingsController } from "@/pages/settings/use-settings";
@@ -303,9 +303,35 @@ const scriptVariables = [
 export function ScriptSection({ ctx }: SectionProps) {
   const { settings } = ctx;
   const command = bind(ctx, "custom_script_command");
-  const example = currentPlatform === "windows"
-    ? `echo %LUBOBAO_ANCHOR% - %LUBOBAO_FILE%`
-    : `echo "$LUBOBAO_ANCHOR - $LUBOBAO_FILE"`;
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<
+    | { ok: true; data: ScriptTestResult }
+    | { ok: false; message: string }
+    | null
+  >(null);
+  const example =
+    currentPlatform === "windows"
+      ? `echo %LUBOBAO_ANCHOR% - %LUBOBAO_FILE%`
+      : `echo "$LUBOBAO_ANCHOR - $LUBOBAO_FILE"`;
+
+  const runTest = async () => {
+    const cmd = (settings.custom_script_command ?? "").trim();
+    if (!cmd || testing) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const data = await api.testPostScript(cmd);
+      setTestResult({ ok: true, data });
+    } catch (error) {
+      setTestResult({
+        ok: false,
+        message: isCommandError(error) ? error.message : String(error),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
   return (
     <SettingsCard
       title="录后脚本"
@@ -339,6 +365,48 @@ export function ScriptSection({ ctx }: SectionProps) {
         stacked
         onError={command.onError}
         onCommit={command.save}
+        footer={
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!settings.execute_custom_script || !(settings.custom_script_command ?? "").trim() || testing}
+                onClick={() => void runTest()}
+              >
+                {testing ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
+                {testing ? "正在测试运行…" : "测试运行"}
+              </Button>
+              <span className="text-xs text-muted-foreground">使用示例环境变量执行一次（附带 LUBOBAO_TEST=1，超时 15 秒）</span>
+            </div>
+            {testResult && (
+              <div className="rounded-md border bg-muted/40 p-2.5 text-xs select-text">
+                {testResult.ok ? (
+                  <div className="space-y-1.5">
+                    <div className={testResult.data.timedOut || testResult.data.exitCode !== 0 ? "text-destructive" : "text-primary"}>
+                      {testResult.data.timedOut
+                        ? "测试超时（超过 15 秒已中止）"
+                        : `退出码：${testResult.data.exitCode ?? "未知"}`}
+                    </div>
+                    {testResult.data.stdout.trim() && (
+                      <pre className="m-0 max-h-28 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">
+                        {testResult.data.stdout.trim()}
+                      </pre>
+                    )}
+                    {testResult.data.stderr.trim() && (
+                      <pre className="m-0 max-h-28 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all text-destructive">
+                        {testResult.data.stderr.trim()}
+                      </pre>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-destructive">{testResult.message}</div>
+                )}
+              </div>
+            )}
+          </div>
+        }
       />
     </SettingsCard>
   );
@@ -462,6 +530,26 @@ export function NetworkSection({ ctx }: SectionProps) {
   const platforms = bind(ctx, "default_platform_with_proxy");
   const platformList = settings.default_platform_with_proxy ?? "";
   const listed = splitPlatforms(platformList);
+  const [testingProxy, setTestingProxy] = useState(false);
+  const [proxyTest, setProxyTest] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const runProxyTest = async () => {
+    const raw = (settings.proxy_address ?? "").trim();
+    if (!raw || testingProxy) return;
+    setTestingProxy(true);
+    setProxyTest(null);
+    try {
+      const ms = await api.testProxyConnection(raw);
+      setProxyTest({ ok: true, message: `代理连接正常（${ms} ms）` });
+    } catch (error) {
+      setProxyTest({
+        ok: false,
+        message: isCommandError(error) ? error.message : String(error),
+      });
+    } finally {
+      setTestingProxy(false);
+    }
+  };
 
   // 用排队执行时的最新列表计算，前面还没保存完的修改（例如文本框失焦）不会被覆盖。
   const toggle = (key: Platform) => {
@@ -525,7 +613,29 @@ export function NetworkSection({ ctx }: SectionProps) {
         error={address.error}
         validate={validateProxy}
         onError={address.onError}
-        onCommit={address.save}
+        onCommit={(value) => {
+          setProxyTest(null);
+          address.save(value);
+        }}
+        footer={
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!settings.enable_proxy || !(settings.proxy_address ?? "").trim() || testingProxy}
+              onClick={() => void runProxyTest()}
+            >
+              {testingProxy ? <Loader2 className="animate-spin" aria-hidden /> : <Wifi aria-hidden />}
+              {testingProxy ? "正在测试…" : "测试连接"}
+            </Button>
+            {proxyTest && (
+              <span className={proxyTest.ok ? "text-xs text-primary" : "text-xs text-destructive"}>
+                {proxyTest.message}
+              </span>
+            )}
+          </div>
+        }
       />
       <TextField
         label="走代理的平台"
