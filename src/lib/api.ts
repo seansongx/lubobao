@@ -414,6 +414,8 @@ export interface LibraryEntry {
   segment: number | null;
   /** 同一次录制的分组键。 */
   group: string | null;
+  /** 是否正在录制或收尾写入中。 */
+  recording?: boolean;
 }
 
 export interface LibraryListing {
@@ -471,6 +473,8 @@ export interface Backend {
    * 只对监控中、会录制、当前没有录制的任务生效，返回其中重新开始的任务。
    */
   startRecording(ids: TaskId[]): Promise<TaskSnapshot[]>;
+  /** 立即检测一次直播状态（覆盖等待开播、需处理、重试中、仅通知）。 */
+  checkTasksNow(ids: TaskId[]): Promise<TaskSnapshot[]>;
   getSettings(): Promise<Settings>;
   /** 后端的默认值（settings.rs），“恢复默认值”用。保存目录是本机的默认目录。 */
   getSettingDefaults(): Promise<Settings>;
@@ -503,6 +507,8 @@ export interface Backend {
   revealLibraryItem(path: string): Promise<void>;
   /** 手动创建当前设置的录像根目录。 */
   createLibraryRoot(): Promise<void>;
+  /** 删除录像目录下的若干文件或子文件夹（禁止删除正在录制中的文件）。 */
+  deleteLibraryItems(paths: string[]): Promise<string[]>;
 
   /** 检查更新。发现新版本时后端记下，供 downloadUpdate 使用。失败时以 UpdateError reject。 */
   checkUpdate(): Promise<UpdateCheck>;
@@ -552,6 +558,7 @@ const tauriBackend: Backend = {
   setMonitoring: (ids, enabled) => invoke("set_monitoring", { ids, enabled }),
   stopRecording: (ids) => invoke("stop_recording", { ids }),
   startRecording: (ids) => invoke("start_recording", { ids }),
+  checkTasksNow: (ids) => invoke("check_tasks_now", { ids }),
   getSettings: () => invoke("get_settings"),
   getSettingDefaults: () => invoke("get_setting_defaults"),
   updateSettings: (values) => invoke("update_settings", { values }),
@@ -569,6 +576,7 @@ const tauriBackend: Backend = {
   openLibraryFolder: (path) => invoke("open_library_folder", { path }),
   revealLibraryItem: (path) => invoke("reveal_library_item", { path }),
   createLibraryRoot: () => invoke("create_library_root"),
+  deleteLibraryItems: (paths) => invoke("delete_library_items", { paths }),
 
   checkUpdate: () => invoke("check_update"),
   downloadUpdate: () => invoke("download_update"),

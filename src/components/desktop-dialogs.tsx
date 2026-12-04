@@ -18,11 +18,11 @@ import { Label } from "@/components/ui/label";
 import { announceSettingsChanged, api, type QuitState } from "@/lib/api";
 
 /** 桌面外壳的对话框：退出确认与收尾提示、关窗三选一、托盘「全部暂停」确认。 */
-export function DesktopDialogs() {
+export function DesktopDialogs({ recordingCount }: { recordingCount: number }) {
   return (
     <>
       <QuitDialog />
-      <CloseDialog />
+      <CloseDialog recordingCount={recordingCount} />
       <PauseAllDialog />
     </>
   );
@@ -117,7 +117,7 @@ function QuitDialog() {
  * 关闭主窗口时的三选一（设置 close_window_action 为 ask 时）：最小化到托盘、退出、取消。
  * 勾选「记住我的选择」后写入设置，可在设置页「托盘与通知」改回。
  */
-function CloseDialog() {
+function CloseDialog({ recordingCount }: { recordingCount: number }) {
   const [open, setOpen] = useState(false);
   const [remember, setRemember] = useState(false);
   const rememberId = useId();
@@ -151,14 +151,17 @@ function CloseDialog() {
         <AlertDialogHeader>
           <AlertDialogTitle>关闭录播宝窗口</AlertDialogTitle>
           <AlertDialogDescription>
-            最小化到托盘后，录播宝在后台继续检测和录制，可从托盘图标重新打开或退出。
+            {recordingCount > 0
+              ? `当前有 ${recordingCount} 个直播间正在录制。最小化到托盘后会在后台继续检测和录制，可从托盘图标重新打开或退出。`
+              : "最小化到托盘后，录播宝在后台继续检测和录制，可从托盘图标重新打开或退出。"}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="flex items-center gap-2">
-          <Checkbox id={rememberId} checked={remember} onCheckedChange={(value) => setRemember(value === true)} />
-          <Label htmlFor={rememberId}>
-            记住我的选择
-          </Label>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <Checkbox id={rememberId} checked={remember} onCheckedChange={(value) => setRemember(value === true)} />
+            <Label htmlFor={rememberId}>记住我的选择</Label>
+          </div>
+          <p className="m-0 pl-6 text-xs text-muted-foreground">之后可在「设置 → 托盘与通知」中修改。</p>
         </div>
         <AlertDialogFooter>
           <AlertDialogCancel>取消</AlertDialogCancel>

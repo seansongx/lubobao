@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useRef } from "react";
 import {
   createColumnHelper,
   createSortedRowModel,
@@ -103,12 +103,13 @@ interface TaskRowProps {
   task: TaskSnapshot;
   selected: boolean;
   active: boolean;
-  onSelect: (id: TaskId, value: boolean) => void;
+  onSelect: (id: TaskId, value: boolean, shiftKey: boolean) => void;
   onActivate: (id: TaskId) => void;
 }
 
 /** 按 task 引用比较：进度事件只让对应的一行重渲染。 */
 const TaskRow = memo(function TaskRow({ task, selected, active, onSelect, onActivate }: TaskRowProps) {
+  const shiftRef = useRef(false);
   return (
     <TableRow
       // 勾选的行和详情面板正在显示的当前行都用 TableRow 自带的选中样式。
@@ -122,7 +123,14 @@ const TaskRow = memo(function TaskRow({ task, selected, active, onSelect, onActi
         <Checkbox
           aria-label={`选择 ${task.anchorName}`}
           checked={selected}
-          onCheckedChange={(value) => onSelect(task.id, value === true)}
+          onClickCapture={(event) => {
+            shiftRef.current = event.shiftKey;
+          }}
+          onCheckedChange={(value) => {
+            const shift = shiftRef.current;
+            shiftRef.current = false;
+            onSelect(task.id, value === true, shift);
+          }}
           onClick={(event) => event.stopPropagation()}
         />
       </TableCell>
@@ -212,18 +220,39 @@ export function TaskTable({
     onRowSelectionChange,
   });
 
+  const rows = table.getRowModel().rows;
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const lastSelectedIdRef = useRef<TaskId | null>(null);
+
   const onSelect = useCallback(
-    (id: TaskId, value: boolean) =>
+    (id: TaskId, value: boolean, shiftKey: boolean) => {
+      const anchor = lastSelectedIdRef.current;
+      lastSelectedIdRef.current = id;
       onRowSelectionChange((current) => {
         const next = { ...current };
+        if (shiftKey && anchor !== null) {
+          const ordered = rowsRef.current;
+          const from = ordered.findIndex((row) => row.original.id === anchor);
+          const to = ordered.findIndex((row) => row.original.id === id);
+          if (from !== -1 && to !== -1) {
+            const [start, end] = from < to ? [from, to] : [to, from];
+            for (let i = start; i <= end; i++) {
+              const rowId = ordered[i].id;
+              if (value) next[rowId] = true;
+              else delete next[rowId];
+            }
+            return next;
+          }
+        }
         if (value) next[String(id)] = true;
         else delete next[String(id)];
         return next;
-      }),
+      });
+    },
     [onRowSelectionChange],
   );
 
-  const rows = table.getRowModel().rows;
   // 表头状态按“可见已选 / 可见总数”计算，不受被筛选掉的旧选择影响。
   const selectedCount = rows.reduce((count, row) => count + (rowSelection[row.id] ? 1 : 0), 0);
   const headerChecked = selectedCount === 0 ? false : selectedCount === rows.length ? true : "indeterminate";

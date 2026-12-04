@@ -1114,6 +1114,40 @@ impl TaskManager {
         hook.wake();
         Ok(snapshots)
     }
+
+    /// 立即检测一次直播状态：对监控中、当前没有录制的任务（含等待开播、需处理、重试中、仅通知）
+    /// 重置直播状态为未知并唤醒调度器，不修改「手动停止保持」和失败记录。
+    pub fn check_now(&self, ids: &[TaskId]) -> CommandResult<Vec<TaskSnapshot>> {
+        let hook = self
+            .scheduler()
+            .ok_or_else(|| CommandError::new(ErrorKind::NotImplemented, "录制调度尚未启动"))?;
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let mut seen = HashSet::new();
+        let mut events = Vec::new();
+        let mut snapshots = Vec::new();
+        for id in ids {
+            if !seen.insert(*id) {
+                continue;
+            }
+            let Some(task) = inner.tasks.get_mut(id) else {
+                continue;
+            };
+            if task.monitoring != Monitoring::Enabled || task.record.is_active() {
+                continue;
+            }
+            task.live = LiveState::Unknown;
+            let snapshot = task.snapshot();
+            events.push(TaskEvent::Updated(Box::new(snapshot.clone())));
+            snapshots.push(snapshot);
+        }
+        drop(guard);
+        self.emit_all(events);
+        if !snapshots.is_empty() {
+            hook.wake();
+        }
+        Ok(snapshots)
+    }
 }
 
 fn not_found(id: TaskId) -> CommandError {

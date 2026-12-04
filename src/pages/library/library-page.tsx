@@ -1,10 +1,12 @@
 // 录像库：按目录浏览保存目录（设置 live_save_path）。
 // 目录、文件、排序和越界检查都由 Rust（src-tauri/src/library）完成，这里只展示和收集操作。
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   FileVideo,
   Folder,
   FolderOpen,
@@ -15,13 +17,25 @@ import {
   Loader2,
   Play,
   RotateCw,
+  Search,
   Settings,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { formatBytes, formatDateTime } from "@/components/format";
 import type { Navigate } from "@/components/navigation";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -39,6 +53,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOnPageActivate, usePageActive } from "@/components/page-activity";
 import { refreshDiskSpace, useDiskSpace, useLibraryUsage } from "@/components/use-library-space";
@@ -50,7 +66,9 @@ import {
   type LibraryListing,
   type UsageSnapshot,
 } from "@/lib/api";
+import { useAppCommand } from "@/lib/app-commands";
 import { isEditable } from "@/lib/native-behavior";
+import { hasModifier, withShortcut } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 interface LibraryPageProps {
@@ -86,13 +104,69 @@ const rowHeight = (row: Row) => (row.type === "group" ? GROUP_HEIGHT : ENTRY_HEI
 
 const collator = new Intl.Collator("zh-CN", { numeric: true });
 
+type SortKey = "name" | "size" | "modifiedAt";
+type FormatFilter = "all" | "mp4" | "ts" | "other";
+
+interface LibrarySort {
+  key: SortKey;
+  desc: boolean;
+}
+
+const DEFAULT_SORT: LibrarySort = { key: "modifiedAt", desc: true };
+
+function matchesFormat(entry: LibraryEntry, format: FormatFilter): boolean {
+  if (format === "all") return true;
+  if (entry.kind === "dir") return true;
+  const lower = entry.name.toLowerCase();
+  if (format === "mp4") return lower.endsWith(".mp4");
+  if (format === "ts") return lower.endsWith(".ts");
+  return !lower.endsWith(".mp4") && !lower.endsWith(".ts");
+}
+
+function compareEntries(a: LibraryEntry, b: LibraryEntry, sort: LibrarySort): number {
+  const dir = sort.desc ? -1 : 1;
+  switch (sort.key) {
+    case "name":
+      return collator.compare(a.name, b.name) * dir;
+    case "size": {
+      const av = a.kind === "dir" ? (a.childCount ?? -1) : (a.size ?? -1);
+      const bv = b.kind === "dir" ? (b.childCount ?? -1) : (b.size ?? -1);
+      if (av !== bv) return (av - bv) * dir;
+      return collator.compare(a.name, b.name);
+    }
+    case "modifiedAt": {
+      const av = a.modifiedAt ?? 0;
+      const bv = b.modifiedAt ?? 0;
+      if (av !== bv) return (av - bv) * dir;
+      return collator.compare(a.name, b.name);
+    }
+  }
+}
+
 /**
  * 同一次录制的多个分段前插入一行分组标题，分段缩进显示。线性复杂度：先一遍汇总各组，再一遍生成行。
- * 文件保持 Rust 给出的顺序（同组分段相邻）；目录改用中文排序规则（Rust 按码位比较，「快手」会排在「抖音」前）。
+ * 默认按修改时间降序且无筛选时保持同组分段相邻；自定义排序或筛选时直接按当前排序展示。
  */
-function buildRows(listed: LibraryEntry[]): Row[] {
-  const dirs = listed.filter((entry) => entry.kind === "dir").sort((a, b) => collator.compare(a.name, b.name));
-  const files = listed.filter((entry) => entry.kind === "file");
+function buildRows(listed: LibraryEntry[], query: string, format: FormatFilter, sort: LibrarySort): Row[] {
+  const needle = query.trim().toLowerCase();
+  const filtered = listed.filter((entry) => {
+    if (needle && !entry.name.toLowerCase().includes(needle)) return false;
+    return matchesFormat(entry, format);
+  });
+  const isDefaultOrder = sort.key === "modifiedAt" && sort.desc && !needle && format === "all";
+  const dirs = filtered
+    .filter((entry) => entry.kind === "dir")
+    .sort((a, b) => (isDefaultOrder ? collator.compare(a.name, b.name) : compareEntries(a, b, sort)));
+  const files = filtered.filter((entry) => entry.kind === "file");
+
+  if (!isDefaultOrder) {
+    const sortedFiles = [...files].sort((a, b) => compareEntries(a, b, sort));
+    return [
+      ...dirs.map((entry): Row => ({ type: "entry", entry, nested: false })),
+      ...sortedFiles.map((entry): Row => ({ type: "entry", entry, nested: false })),
+    ];
+  }
+
   const groups = new Map<string, { count: number; size: number; latest: number }>();
   for (const file of files) {
     if (file.segment === null || !file.group) continue;
@@ -137,12 +211,21 @@ function isRootError(error: LibraryError, path: string): boolean {
 export function LibraryPage({ onNavigate }: LibraryPageProps) {
   const [path, setPath] = useState("");
   const [load, setLoad] = useState<Load>({ state: "loading", previous: null });
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [format, setFormat] = useState<FormatFilter>("all");
+  const [sort, setSort] = useState<LibrarySort>(DEFAULT_SORT);
+  const [deleting, setDeleting] = useState<{ open: boolean; entries: LibraryEntry[]; key: number }>({
+    open: false,
+    entries: [],
+    key: 0,
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const [defaultSavePath, setDefaultSavePath] = useState<string | null>(null);
   const [creatingRoot, setCreatingRoot] = useState(false);
   const { space } = useDiskSpace();
   const active = usePageActive();
+  const anchorPathRef = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -183,7 +266,10 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
 
   const go = (target: string) => {
     setNotice(null);
-    setSelected(null);
+    setSelectedPaths([]);
+    anchorPathRef.current = null;
+    setQuery("");
+    setFormat("all");
     setPath(target);
   };
 
@@ -264,7 +350,37 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   }, [active, path]);
 
   const listing = load.state === "ready" ? load.listing : load.state === "loading" ? load.previous : null;
-  const rows = useMemo(() => buildRows(listing?.entries ?? []), [listing]);
+  const rows = useMemo(() => buildRows(listing?.entries ?? [], query, format, sort), [listing, query, format, sort]);
+  const selectedSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
+  const primarySelected = selectedPaths.length > 0 ? selectedPaths[selectedPaths.length - 1] : null;
+  const selectedEntries = useMemo(() => {
+    if (selectedPaths.length === 0 || !listing) return [];
+    const byPath = new Map(listing.entries.map((entry) => [entry.path, entry]));
+    return selectedPaths.map((item) => byPath.get(item)).filter((entry): entry is LibraryEntry => entry !== undefined);
+  }, [selectedPaths, listing]);
+
+  const openDelete = useCallback((entries: LibraryEntry[]) => {
+    if (entries.length === 0) return;
+    setDeleting((current) => ({ open: true, entries, key: current.key + 1 }));
+  }, []);
+
+  useAppCommand("delete-selection", () => {
+    if (selectedEntries.length === 0) return false;
+    openDelete(selectedEntries);
+  });
+  useAppCommand("dismiss", () => {
+    if (selectedPaths.length === 0) return false;
+    setSelectedPaths([]);
+    anchorPathRef.current = null;
+  });
+
+  const toggleSort = (key: SortKey) => {
+    setSort((current) =>
+      current.key === key
+        ? { key, desc: !current.desc }
+        : { key, desc: key === "name" ? false : true },
+    );
+  };
   // 每行的起始位置；entryRows 记录可选行在 rows 中的下标，供键盘导航。
   const layout = useMemo(() => {
     const offsets = new Array<number>(rows.length + 1);
@@ -317,32 +433,64 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   };
 
   const activate = (entry: LibraryEntry) => {
-    if (entry.kind === "dir") go(entry.path);
-    else runAction(api.openLibraryFile(entry.path));
+    if (entry.kind === "dir") {
+      go(entry.path);
+    } else {
+      if (entry.recording) {
+        toast.info("该文件正在录制中，部分播放器可能无法完整读取");
+      }
+      runAction(api.openLibraryFile(entry.path));
+    }
   };
 
   const reveal = (target: string) => runAction(api.revealLibraryItem(target));
   const openFolder = (target: string) => runAction(api.openLibraryFolder(target));
 
+  const selectEntry = (entryPath: string, event?: MouseEvent) => {
+    const mod = event ? hasModifier(event.nativeEvent) && !event.altKey : false;
+    if (event?.shiftKey && anchorPathRef.current) {
+      const ordered = layout.entryRows.map((rowIndex) => (rows[rowIndex] as Extract<Row, { type: "entry" }>).entry.path);
+      const from = ordered.indexOf(anchorPathRef.current);
+      const to = ordered.indexOf(entryPath);
+      if (from !== -1 && to !== -1) {
+        const [start, end] = from < to ? [from, to] : [to, from];
+        setSelectedPaths(ordered.slice(start, end + 1));
+        return;
+      }
+    }
+    if (mod) {
+      anchorPathRef.current = entryPath;
+      setSelectedPaths((current) =>
+        current.includes(entryPath) ? current.filter((item) => item !== entryPath) : [...current, entryPath],
+      );
+      return;
+    }
+    anchorPathRef.current = entryPath;
+    setSelectedPaths([entryPath]);
+  };
+
   const [menuEntry, setMenuEntry] = useState<LibraryEntry | null>(null);
   // 整个列表共用一个右键菜单：按右键所在行（data-path）决定内容，空白处不弹。
-  const onListContextMenu = (event: React.MouseEvent) => {
+  const onListContextMenu = (event: MouseEvent) => {
     const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-path]") : null;
     // 键盘触发（焦点在列表本身）时用当前选中的项
-    const entryPath = row?.dataset.path ?? (event.target === listRef.current ? selected : null);
+    const entryPath = row?.dataset.path ?? (event.target === listRef.current ? primarySelected : null);
     const entry = entryPath ? listing?.entries.find((item) => item.path === entryPath) : undefined;
     if (!entry) {
       event.preventDefault();
       return;
     }
-    setSelected(entry.path);
+    if (!selectedSet.has(entry.path)) {
+      anchorPathRef.current = entry.path;
+      setSelectedPaths([entry.path]);
+    }
     setMenuEntry(entry);
   };
 
   const openMenuForSelected = () => {
-    if (!selected) return;
+    if (!primarySelected) return;
     const row = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-path]") ?? [])].find(
-      (element) => element.dataset.path === selected,
+      (element) => element.dataset.path === primarySelected,
     );
     if (!row) return;
     const rect = row.getBoundingClientRect();
@@ -357,6 +505,12 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (hasModifier(event.nativeEvent) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      const all = layout.entryRows.map((rowIndex) => (rows[rowIndex] as Extract<Row, { type: "entry" }>).entry.path);
+      setSelectedPaths(all);
+      return;
+    }
     // Shift+F10 或菜单键：在当前选中的行上打开右键菜单。
     if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
       event.preventDefault();
@@ -371,12 +525,16 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
     const { entryRows, offsets } = layout;
     if (entryRows.length === 0) return;
     const entryAt = (position: number) => (rows[entryRows[position]] as Extract<Row, { type: "entry" }>).entry;
-    const index = entryRows.findIndex((rowIndex) => (rows[rowIndex] as Extract<Row, { type: "entry" }>).entry.path === selected);
+    const index = entryRows.findIndex(
+      (rowIndex) => (rows[rowIndex] as Extract<Row, { type: "entry" }>).entry.path === primarySelected,
+    );
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const next =
         event.key === "ArrowDown" ? Math.min(entryRows.length - 1, index + 1) : Math.max(0, index < 0 ? 0 : index - 1);
-      setSelected(entryAt(next).path);
+      const nextPath = entryAt(next).path;
+      anchorPathRef.current = nextPath;
+      setSelectedPaths([nextPath]);
       // 行可能还没渲染，按计算的位置滚动到可见。
       const list = listRef.current;
       const rowIndex = entryRows[next];
@@ -396,6 +554,14 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
   const rootBroken = load.state === "error" && isRootError(load.error, path);
   // 根目录失效时只显示根目录，重新检查也从根目录开始。
   const parts = path && !rootBroken ? path.split("/") : [];
+  const filtered = query.trim().length > 0 || format !== "all";
+  const visibleEntryCount = layout.entryRows.length;
+  const menuTargets =
+    menuEntry && selectedSet.has(menuEntry.path) && selectedEntries.length > 1
+      ? selectedEntries
+      : menuEntry
+        ? [menuEntry]
+        : [];
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -410,6 +576,37 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
         }
         actions={
           <>
+            {listing && listing.entries.length > 0 && (
+              <InputGroup className="w-[188px] min-w-[130px] shrink">
+                <InputGroupAddon>
+                  <Search aria-hidden />
+                </InputGroupAddon>
+                <InputGroupInput
+                  data-search-input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      if (query) setQuery("");
+                      else event.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="搜索文件名"
+                  aria-label="搜索当前目录文件"
+                  title={withShortcut("搜索", "F")}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {query && (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton size="icon-xs" aria-label="清除搜索" onClick={() => setQuery("")}>
+                      <X aria-hidden />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon" onClick={reload} aria-label="刷新">
@@ -441,7 +638,7 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
           </TooltipTrigger>
           <TooltipContent>返回上级（Backspace）</TooltipContent>
         </Tooltip>
-        <Breadcrumb className="min-w-0">
+        <Breadcrumb className="min-w-0 flex-1">
           <BreadcrumbList className="flex-nowrap">
             <BreadcrumbItem className="min-w-0">
               <CrumbButton current={parts.length === 0} title={root} onClick={() => go("")}>
@@ -458,6 +655,28 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
             ))}
           </BreadcrumbList>
         </Breadcrumb>
+        {listing && listing.entries.length > 0 && (
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {filtered && (
+              <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
+                {visibleEntryCount} / {listing.entries.length} 项
+              </span>
+            )}
+            <Select value={format} onValueChange={(next) => setFormat(next as FormatFilter)}>
+              <SelectTrigger className="w-24" aria-label="按格式筛选">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="all">全部格式</SelectItem>
+                  <SelectItem value="mp4">MP4</SelectItem>
+                  <SelectItem value="ts">TS</SelectItem>
+                  <SelectItem value="other">其他</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
 
       {notice && (
@@ -473,7 +692,7 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
         </div>
       )}
 
-      <div className="mx-2.5 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden text-(length:--text-dense)">
+      <div className="relative mx-2.5 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden text-(length:--text-dense)">
         {load.state === "error" ? (
           load.error.kind === "root_missing" && defaultSavePath && samePath(load.error.root, defaultSavePath) ? (
             <EmptyFolder atRoot root={load.error.root} uncreated onNavigate={onNavigate} />
@@ -497,70 +716,165 @@ export function LibraryPage({ onNavigate }: LibraryPageProps) {
           <EmptyFolder atRoot={listing.path === ""} root={listing.root} onNavigate={onNavigate} />
         ) : (
           <>
-            <div className="grid h-7 grid-cols-[minmax(0,1fr)_88px_112px_64px] items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
-              <span>名称</span>
-              <span className="text-right">大小</span>
-              <span>修改时间</span>
+            <div className="grid h-8 grid-cols-[minmax(0,1fr)_88px_112px_64px] items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
+              <SortHeader label="名称" active={sort.key === "name"} desc={sort.desc} onClick={() => toggleSort("name")} />
+              <SortHeader
+                label="大小"
+                align="right"
+                active={sort.key === "size"}
+                desc={sort.desc}
+                onClick={() => toggleSort("size")}
+              />
+              <SortHeader
+                label="修改时间"
+                active={sort.key === "modifiedAt"}
+                desc={sort.desc}
+                onClick={() => toggleSort("modifiedAt")}
+              />
               <span className="sr-only">操作</span>
             </div>
-            <ContextMenu onOpenChange={(open) => !open && setMenuEntry(null)}>
-              <ContextMenuTrigger asChild onContextMenu={onListContextMenu}>
-              <div
-                ref={listRef}
-                role="listbox"
-                aria-label="录像文件"
-                tabIndex={0}
-                onKeyDown={onKeyDown}
-                onScroll={(event) =>
-                  setScroll({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })
-                }
-                className="relative min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-              >
-                <div style={{ height: layout.offsets[rows.length] }}>
-                  {rows.slice(visible.start, visible.end).map((row, offset) => {
-                    const index = visible.start + offset;
-                    const style = { top: layout.offsets[index] };
-                    return row.type === "group" ? (
-                      <GroupRow key={row.key} row={row} style={style} />
-                    ) : (
-                      <EntryRow
-                        key={row.entry.path}
-                        entry={row.entry}
-                        nested={row.nested}
-                        style={style}
-                        selected={selected === row.entry.path}
-                        onSelect={() => setSelected(row.entry.path)}
-                        onActivate={() => activate(row.entry)}
-                        onReveal={() => reveal(row.entry.path)}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-              </ContextMenuTrigger>
-              <ContextMenuContent className="min-w-52">
-                {menuEntry && (
-                  <>
-                    <ContextMenuItem onSelect={() => activate(menuEntry)}>
-                      {menuEntry.kind === "dir" ? <FolderOpen aria-hidden /> : <Play aria-hidden />}
-                      {menuEntry.kind === "dir" ? "进入文件夹" : "用系统播放器打开"}
-                    </ContextMenuItem>
-                    <ContextMenuItem onSelect={() => reveal(menuEntry.path)}>
-                      <FolderSearch aria-hidden />
-                      在文件夹中显示
-                    </ContextMenuItem>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem onSelect={() => void copyPath(root, menuEntry.path)}>
-                      <Copy aria-hidden />
-                      复制路径
-                    </ContextMenuItem>
-                  </>
+            {rows.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 px-5 py-14 text-center text-muted-foreground">
+                没有符合条件的文件
+                {filtered && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setQuery("");
+                      setFormat("all");
+                    }}
+                  >
+                    清除筛选
+                  </Button>
                 )}
-              </ContextMenuContent>
-            </ContextMenu>
+              </div>
+            ) : (
+              <ContextMenu onOpenChange={(open) => !open && setMenuEntry(null)}>
+                <ContextMenuTrigger asChild onContextMenu={onListContextMenu}>
+                  <div
+                    ref={listRef}
+                    role="listbox"
+                    aria-multiselectable="true"
+                    aria-label="录像文件"
+                    tabIndex={0}
+                    onKeyDown={onKeyDown}
+                    onScroll={(event) =>
+                      setScroll({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })
+                    }
+                    className={cn(
+                      "relative min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
+                      selectedEntries.length > 1 && "pb-16",
+                    )}
+                  >
+                    <div style={{ height: layout.offsets[rows.length] }}>
+                      {rows.slice(visible.start, visible.end).map((row, offset) => {
+                        const index = visible.start + offset;
+                        const style = { top: layout.offsets[index] };
+                        return row.type === "group" ? (
+                          <GroupRow key={row.key} row={row} style={style} />
+                        ) : (
+                          <EntryRow
+                            key={row.entry.path}
+                            entry={row.entry}
+                            nested={row.nested}
+                            style={style}
+                            selected={selectedSet.has(row.entry.path)}
+                            onSelect={(event) => selectEntry(row.entry.path, event)}
+                            onActivate={() => activate(row.entry)}
+                            onReveal={() => reveal(row.entry.path)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent className="min-w-52">
+                  {menuEntry && (
+                    <>
+                      {menuTargets.length === 1 && (
+                        <>
+                          <ContextMenuItem onSelect={() => activate(menuEntry)}>
+                            {menuEntry.kind === "dir" ? <FolderOpen aria-hidden /> : <Play aria-hidden />}
+                            {menuEntry.kind === "dir" ? "进入文件夹" : "用系统播放器打开"}
+                          </ContextMenuItem>
+                          <ContextMenuItem onSelect={() => reveal(menuEntry.path)}>
+                            <FolderSearch aria-hidden />
+                            在文件夹中显示
+                          </ContextMenuItem>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem onSelect={() => void copyPath(root, menuEntry.path)}>
+                            <Copy aria-hidden />
+                            复制路径
+                          </ContextMenuItem>
+                          <ContextMenuSeparator />
+                        </>
+                      )}
+                      <ContextMenuItem variant="destructive" onSelect={() => openDelete(menuTargets)}>
+                        <Trash2 aria-hidden />
+                        {menuTargets.length > 1 ? `删除已选 ${menuTargets.length} 项…` : "删除…"}
+                      </ContextMenuItem>
+                    </>
+                  )}
+                </ContextMenuContent>
+              </ContextMenu>
+            )}
           </>
         )}
+
+        {selectedEntries.length > 1 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
+            <div
+              role="toolbar"
+              aria-label="批量操作"
+              className="pointer-events-auto flex items-center gap-1 rounded-xl bg-popover py-1 pr-1 pl-3.5 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+            >
+              <span className="mr-1.5 text-(length:--text-dense) whitespace-nowrap tabular-nums">
+                已选 {selectedEntries.length} 项
+              </span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="destructive" size="sm" onClick={() => openDelete(selectedEntries)}>
+                    <Trash2 aria-hidden />
+                    删除
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{withShortcut("删除所选", "Delete", false)}</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="取消选择"
+                    onClick={() => {
+                      setSelectedPaths([]);
+                      anchorPathRef.current = null;
+                    }}
+                  >
+                    <X aria-hidden />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{withShortcut("取消选择", "Escape", false)}</TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+        )}
       </div>
+
+      <DeleteLibraryDialog
+        key={"delete-library-" + deleting.key}
+        entries={deleting.entries}
+        open={deleting.open}
+        onOpenChange={(open) => setDeleting((current) => ({ ...current, open }))}
+        onDeleted={(removed) => {
+          const removedSet = new Set(removed);
+          setSelectedPaths((current) => current.filter((item) => !removedSet.has(item)));
+          fetchListing(path);
+          refreshDiskSpace();
+          refreshUsage();
+        }}
+      />
     </section>
   );
 }
@@ -663,7 +977,7 @@ interface EntryRowProps {
   nested: boolean;
   style: CSSProperties;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (event: MouseEvent) => void;
   onActivate: () => void;
   onReveal: () => void;
 }
@@ -691,6 +1005,11 @@ function EntryRow({ entry, nested, style, selected, onSelect, onActivate, onReve
           <FileVideo className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         )}
         <span className="truncate" title={entry.name}>{entry.name}</span>
+        {entry.recording && (
+          <Badge variant="destructive" className="shrink-0">
+            录制中
+          </Badge>
+        )}
         {entry.segment !== null && nested && (
           <span className="shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
             第 {entry.segment + 1} 段
@@ -875,4 +1194,123 @@ async function copyPath(root: string, relative: string): Promise<void> {
   } catch (error) {
     toast.error("复制失败", { description: String(error) });
   }
+}
+
+function SortHeader(props: {
+  label: string;
+  active: boolean;
+  desc: boolean;
+  align?: "left" | "right";
+  onClick: () => void;
+}) {
+  return (
+    <div className={cn("flex items-center", props.align === "right" && "justify-end")}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className={props.align === "right" ? "-mr-2.5" : "-ml-2.5"}
+        onClick={props.onClick}
+        aria-label={`按${props.label}排序`}
+      >
+        {props.label}
+        {props.active ? (
+          props.desc ? (
+            <ArrowDown aria-hidden />
+          ) : (
+            <ArrowUp aria-hidden />
+          )
+        ) : (
+          <ArrowUpDown aria-hidden />
+        )}
+      </Button>
+    </div>
+  );
+}
+
+function DeleteLibraryDialog({
+  entries,
+  open,
+  onOpenChange,
+  onDeleted,
+}: {
+  entries: LibraryEntry[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDeleted: (removed: string[]) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const recordingEntries = entries.filter((entry) => entry.recording);
+  const deletableEntries = entries.filter((entry) => !entry.recording);
+  const hasDir = deletableEntries.some((entry) => entry.kind === "dir");
+  const names = entries.slice(0, 5).map((entry) => entry.name).join("、");
+  const more = entries.length > 5 ? ` 等 ${entries.length} 项` : "";
+
+  async function confirm() {
+    if (deletableEntries.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const removed = await api.deleteLibraryItems(deletableEntries.map((entry) => entry.path));
+      onDeleted(removed);
+      toast.success(`已永久删除 ${removed.length} 项`);
+      onOpenChange(false);
+    } catch (reason) {
+      setError(toLibraryError(reason).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AlertDialog open={open && entries.length > 0} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            永久删除 {entries.length === 1 ? entries[0].name : `${entries.length} 项`}？
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {entries.length > 1 && (
+              <span className="block break-all">
+                {names}
+                {more}。
+              </span>
+            )}
+            此操作会直接从磁盘永久删除{hasDir ? "所选文件夹及其内部全部文件" : "所选文件"}，不经过回收站且无法恢复。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {recordingEntries.length > 0 && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-status-recording-soft px-3 py-2 text-(length:--text-dense)"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+            <span className="min-w-0 flex-1 break-all">
+              {deletableEntries.length === 0
+                ? "所选项目正在录制中，请先停止录制后再删除。"
+                : `其中 ${recordingEntries.length} 项正在录制中，将被跳过。`}
+            </span>
+          </div>
+        )}
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-status-recording-soft px-3 py-2 text-(length:--text-dense) select-text"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+            <span className="min-w-0 flex-1 break-all">{error}</span>
+          </div>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+          <Button variant="destructive" onClick={() => void confirm()} disabled={busy || deletableEntries.length === 0}>
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
+            {recordingEntries.length > 0 && deletableEntries.length > 0
+              ? `仅删除其余 ${deletableEntries.length} 项`
+              : "永久删除"}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
 }

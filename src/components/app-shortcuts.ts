@@ -8,7 +8,7 @@ import type { Navigate } from "@/components/navigation";
 import { dispatchAppCommand } from "@/lib/app-commands";
 import { isEditable } from "@/lib/native-behavior";
 import { hasModifier, isMac } from "@/lib/platform";
-import type { PageId } from "@/pages/pages";
+import { pages, type PageId } from "@/pages/pages";
 
 /** 对话框、菜单或下拉列表打开时，快捷键交给它们。 */
 function overlayOpen(): boolean {
@@ -62,10 +62,18 @@ export function useAppShortcuts(navigate: Navigate, current: PageId): void {
         input?.select();
         return;
       }
-      if (isMac && mod && key === ",") {
+      if (mod && key === ",") {
         event.preventDefault();
         if (!overlayOpen() && current !== "settings") leavePage(navigate, "settings");
         return;
+      }
+      if (mod && key >= "1" && key <= "9") {
+        const target = pages[Number(key) - 1];
+        if (target) {
+          event.preventDefault();
+          if (!overlayOpen() && current !== target.id) leavePage(navigate, target.id);
+          return;
+        }
       }
       const deleteKey = key === "delete" || (isMac && event.metaKey && key === "backspace");
       if (deleteKey) {

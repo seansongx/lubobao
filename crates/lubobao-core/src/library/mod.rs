@@ -108,6 +108,9 @@ pub struct LibraryEntry {
     pub segment: Option<u32>,
     /// 同一次录制的分组键：去掉分段序号后的文件名。
     pub group: Option<String>,
+    /// 是否正在录制或收尾写入中（由调用方根据活跃任务回填）。
+    #[serde(default)]
+    pub recording: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -119,6 +122,101 @@ pub struct LibraryListing {
     pub path: String,
     /// 目录在前（按名称），文件按修改时间倒序，分段文件按序号。
     pub entries: Vec<LibraryEntry>,
+}
+
+/// 根据当前正在录制/收尾中的文件路径，标记列表里对应的文件或包含它的目录。
+pub fn mark_recording(listing: &mut LibraryListing, root: &Path, active_files: &[PathBuf]) {
+    if active_files.is_empty() {
+        return;
+    }
+    let Ok(canonical_root) = fs::canonicalize(root) else {
+        return;
+    };
+    let active_rel: Vec<String> = active_files
+        .iter()
+        .filter_map(|file| {
+            let canonical = fs::canonicalize(file).ok()?;
+            let rel = canonical.strip_prefix(&canonical_root).ok()?;
+            Some(
+                rel.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            )
+        })
+        .collect();
+    if active_rel.is_empty() {
+        return;
+    }
+    for entry in &mut listing.entries {
+        entry.recording = match entry.kind {
+            EntryKind::File => active_rel.iter().any(|rel| rel == &entry.path),
+            EntryKind::Dir => {
+                let prefix = format!("{}/", entry.path);
+                active_rel.iter().any(|rel| rel.starts_with(&prefix))
+            }
+        };
+    }
+}
+
+/// 删除录像目录下的若干文件或子文件夹。禁止删除根目录本身或正在录制中的文件（及包含它的目录）。
+pub fn delete_items(
+    root: &Path,
+    paths: &[String],
+    active_files: &[PathBuf],
+) -> LibraryResult<Vec<String>> {
+    let active_canonical: Vec<PathBuf> = active_files
+        .iter()
+        .filter_map(|path| fs::canonicalize(path).ok())
+        .collect();
+    let mut resolved = Vec::new();
+    for rel in paths {
+        let target = resolve_file(root, rel, false)?;
+        if target.relative.is_empty() {
+            return Err(LibraryError::new(
+                LibraryErrorKind::InvalidTarget,
+                "不能删除录像根目录本身",
+                root,
+            ));
+        }
+        let is_active = if target.path.is_dir() {
+            active_canonical
+                .iter()
+                .any(|file| file.starts_with(&target.canonical))
+        } else {
+            active_canonical
+                .iter()
+                .any(|file| file == &target.canonical)
+        };
+        if is_active {
+            return Err(LibraryError::new(
+                LibraryErrorKind::InvalidTarget,
+                format!("{} 正在录制中，请先停止录制后再删除", target.relative),
+                root,
+            ));
+        }
+        if !resolved
+            .iter()
+            .any(|(existing, _): &(PathBuf, String)| existing == &target.path)
+        {
+            resolved.push((target.path, target.relative));
+        }
+    }
+    let mut deleted = Vec::new();
+    for (full, rel) in resolved {
+        if !full.exists() {
+            deleted.push(rel);
+            continue;
+        }
+        let result = if full.is_dir() {
+            fs::remove_dir_all(&full)
+        } else {
+            fs::remove_file(&full)
+        };
+        result.map_err(|error| io_error(&error, &full, root))?;
+        deleted.push(rel);
+    }
+    Ok(deleted)
 }
 
 /// 根目录所在磁盘的空间。只调用一次系统接口，很快，给状态栏定时刷新用。
@@ -424,6 +522,7 @@ pub fn list_dir(root: &Path, relative: &str) -> LibraryResult<LibraryListing> {
                 modified_at: modified_ms(&metadata),
                 segment: None,
                 group: None,
+                recording: false,
             }),
             Probe::Media(metadata) => {
                 let (group, segment) = split_segment(&name);
@@ -436,6 +535,7 @@ pub fn list_dir(root: &Path, relative: &str) -> LibraryResult<LibraryListing> {
                     child_count: None,
                     segment,
                     group: Some(group),
+                    recording: false,
                 });
             }
         }

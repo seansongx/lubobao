@@ -7,12 +7,15 @@
 
 import type { TaskId } from "@/lib/api";
 import type { PageId } from "@/pages/pages";
+import type { StatusGroup } from "@/pages/rooms/rooms-view";
 
 export type SettingsGroupId = "record" | "check" | "network" | "accounts" | "script" | "notify" | "components" | "about";
 
 export interface NavigateOptions {
   /** 跳到直播间并选中该任务。 */
   taskId?: TaskId;
+  /** 跳到直播间并切换到指定状态筛选分组。 */
+  roomsGroup?: StatusGroup;
   /** 跳到动态并按该任务筛选。 */
   activityTaskId?: TaskId;
   /** 跳到设置的某个分组。 */

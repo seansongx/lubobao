@@ -45,5 +45,8 @@ export function inGroup(task: TaskSnapshot, group: StatusGroup): boolean {
 export function matchesQuery(task: TaskSnapshot, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [task.anchorName, task.roomId, task.note, task.url].some((value) => value.toLowerCase().includes(needle));
+  const title = task.live.state === "live" ? (task.live.title ?? "") : "";
+  return [task.anchorName, task.platformName, task.roomId, task.note, task.url, title].some((value) =>
+    value.toLowerCase().includes(needle),
+  );
 }

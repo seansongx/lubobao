@@ -2,26 +2,37 @@
 // 数据来自 Rust TaskManager::list_activity（src-tauri/src/tasks/activity.rs）。
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   CircleDot,
   CircleStop,
+  Copy,
   FileVideo,
+  FolderSearch,
+  Library,
   Loader2,
   MousePointerClick,
   Radio,
   RotateCw,
+  Search,
   Square,
   SquareTerminal,
+  X,
   type LucideIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { dayKey, formatClock, formatDateTime, formatDay, formatDuration } from "@/components/format";
 import type { FocusRequest, Navigate } from "@/components/navigation";
 import { usePageActive } from "@/components/page-activity";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import {
   Select,
   SelectContent,
@@ -32,8 +43,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, type ActivityEntry, type ActivityKind, type TaskId, type TaskSnapshot } from "@/lib/api";
+import { api, isMockBackend, type ActivityEntry, type ActivityKind, type TaskId, type TaskSnapshot } from "@/lib/api";
+import { withShortcut } from "@/lib/platform";
 import { useTasks } from "@/lib/use-backend";
 import { cn } from "@/lib/utils";
 
@@ -148,19 +159,60 @@ function merge(current: ActivityEntry[], incoming: ActivityEntry[]): ActivityEnt
   return [...current, ...added].sort((a, b) => b.id - a.id);
 }
 
+type KindFilterValue = ActivityKind | "issues";
+
 interface Filter {
   taskId: TaskId | null;
-  kind: ActivityKind | null;
+  kind: KindFilterValue | null;
+}
+
+function kindsForApi(kind: KindFilterValue | null): ActivityKind[] | undefined {
+  if (kind === null) return undefined;
+  if (kind === "issues") return ["failure", "warning"];
+  return [kind];
 }
 
 function matches(entry: ActivityEntry, filter: Filter): boolean {
+  if (filter.taskId !== null && entry.taskId !== filter.taskId) return false;
+  if (filter.kind === null) return true;
+  if (filter.kind === "issues") return entry.kind === "failure" || entry.kind === "warning";
   return (
-    (filter.taskId === null || entry.taskId === filter.taskId) &&
-    (filter.kind === null ||
-      entry.kind === filter.kind ||
-      // 与 Rust 一致：「转为 MP4」「录后脚本」也包括它们的失败和提醒。
-      ((filter.kind === "convert" || filter.kind === "script") && entry.detail?.kind === filter.kind))
+    entry.kind === filter.kind ||
+    // 与 Rust 一致：「转为 MP4」「录后脚本」也包括它们的失败和提醒。
+    ((filter.kind === "convert" || filter.kind === "script") && entry.detail?.kind === filter.kind)
   );
+}
+
+function matchesSearch(entry: ActivityEntry, needle: string, taskName?: string): boolean {
+  if (!needle) return true;
+  const haystacks = [
+    taskName,
+    entry.anchorName,
+    entry.message,
+    describe(entry),
+    str(entry.detail?.filePath),
+    str(entry.detail?.stderr),
+    str(entry.detail?.url),
+    str(entry.detail?.title),
+  ];
+  return haystacks.some((value) => value && value.toLowerCase().includes(needle));
+}
+
+function buildCopyText(entry: ActivityEntry, name: string): string {
+  const lines = [`[${formatDateTime(entry.at)}] ${name || "已删除的任务"}：${entry.message}`];
+  const detail = entry.detail;
+  if (detail) {
+    const filePath = str(detail.filePath) ?? str(detail.targetPath);
+    if (filePath) lines.push(`文件：${filePath}`);
+    const sourcePath = str(detail.sourcePath);
+    if (sourcePath) lines.push(`源文件：${sourcePath}`);
+    const url = str(detail.url);
+    if (url) lines.push(`链接：${url}`);
+    if (typeof detail.exitCode === "number") lines.push(`退出码：${detail.exitCode}`);
+    const stderr = str(detail.stderr);
+    if (stderr) lines.push(`输出：\n${stderr}`);
+  }
+  return lines.join("\n");
 }
 
 type LoadState = "loading" | "idle" | "loadingMore" | "error";
@@ -170,7 +222,10 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
   const active = usePageActive();
   const activeRef = useRef(active);
   const [filter, setFilter] = useState<Filter>(() => ({ taskId: focusTask?.value ?? null, kind: null }));
+  const [query, setQuery] = useState("");
   const [items, setItems] = useState<ActivityEntry[]>([]);
+  const [pending, setPending] = useState<ActivityEntry[]>([]);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [state, setState] = useState<LoadState>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +242,7 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
     api
       .listActivity({
         taskId: target.taskId ?? undefined,
-        kinds: target.kind ? [target.kind] : undefined,
+        kinds: kindsForApi(target.kind),
         before: before ?? undefined,
         limit: PAGE_SIZE,
       })
@@ -216,27 +271,57 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
     if (!focusTask || focusTask.seq === handledFocus.current) return;
     handledFocus.current = focusTask.seq;
     setFilter({ taskId: focusTask.value, kind: null });
+    setQuery("");
   }, [focusTask]);
 
   // 筛选变化：清空后重新读第一页。
   useEffect(() => {
     filterRef.current = filter;
     setItems([]);
+    setPending([]);
+    setExpandedId(null);
     setNextBefore(null);
     scrollRef.current?.scrollTo({ top: 0 });
     fetchPage(filter, null);
   }, [filter, fetchPage]);
 
-  // 实时插入：只插入符合当前筛选的条目。
+  const markFresh = useCallback((ids: number[]) => {
+    setFreshIds((current) => {
+      const next = new Set(current);
+      for (const id of ids) next.add(id);
+      if (next.size > 60) {
+        const trimmed = [...next].slice(-40);
+        return new Set(trimmed);
+      }
+      return next;
+    });
+  }, []);
+
+  const flushPending = useCallback(() => {
+    setPending((buffered) => {
+      if (buffered.length === 0) return buffered;
+      setItems((current) => merge(current, buffered));
+      markFresh(buffered.map((entry) => entry.id));
+      return [];
+    });
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [markFresh]);
+
+  // 实时插入：在顶部直接插入；用户正在往下翻看时暂存，避免列表跳动。
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void api
       .onActivity((entry) => {
         if (!matches(entry, filterRef.current)) return;
+        const scrolledDown = activeRef.current && (scrollRef.current?.scrollTop ?? 0) > 40;
+        if (scrolledDown) {
+          setPending((current) => merge(current, [entry]));
+          return;
+        }
         setItems((current) => merge(current, [entry]));
         // 页面隐藏时照常收下新动态，但不标记为新到（否则切回来才播放入场动画）。
-        if (activeRef.current) setFreshIds((current) => new Set(current).add(entry.id));
+        if (activeRef.current) markFresh([entry.id]);
       })
       .then((fn) => {
         if (disposed) fn();
@@ -246,7 +331,7 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [markFresh]);
 
   // 滚到底部附近时加载下一页。
   useEffect(() => {
@@ -268,23 +353,67 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
     [tasks],
   );
 
+  const needle = query.trim().toLowerCase();
+  const visibleItems = useMemo(
+    () =>
+      needle
+        ? items.filter((entry) =>
+            matchesSearch(entry, needle, entry.taskId === null ? undefined : taskById.get(entry.taskId)?.anchorName),
+          )
+        : items,
+    [items, needle, taskById],
+  );
+
   // 列表按 id 排序、按 at 分组：时钟回拨时同一天可能出现两段，key 用首条 id 保证唯一。
   const days = useMemo(() => {
     const groups: { key: number; day: number; entries: ActivityEntry[] }[] = [];
-    for (const entry of items) {
+    for (const entry of visibleItems) {
       const day = dayKey(entry.at);
       const last = groups[groups.length - 1];
       if (last && last.day === day) last.entries.push(entry);
       else groups.push({ key: entry.id, day, entries: [entry] });
     }
     return groups;
-  }, [items]);
+  }, [visibleItems]);
 
-  const filtered = filter.taskId !== null || filter.kind !== null;
+  const filtered = filter.taskId !== null || filter.kind !== null || needle.length > 0;
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <PageHeader title="动态" />
+      <PageHeader
+        title="动态"
+        actions={
+          <InputGroup className="w-[200px] min-w-[140px] shrink">
+            <InputGroupAddon>
+              <Search aria-hidden />
+            </InputGroupAddon>
+            <InputGroupInput
+              data-search-input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  if (query) setQuery("");
+                  else event.currentTarget.blur();
+                }
+              }}
+              placeholder="搜索已加载动态"
+              aria-label="搜索已加载动态"
+              title={withShortcut("搜索", "F")}
+              spellCheck={false}
+              autoComplete="off"
+            />
+            {query && (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton size="icon-xs" aria-label="清除搜索" onClick={() => setQuery("")}>
+                  <X aria-hidden />
+                </InputGroupButton>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+        }
+      />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-(--page-pad) pt-2.5">
         <ToggleGroup
           type="single"
@@ -293,13 +422,12 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
           variant="outline"
           value={filter.kind ?? "all"}
           onValueChange={(value) =>
-            value && setFilter((current) => ({ ...current, kind: value === "all" ? null : (value as ActivityKind) }))
+            value && setFilter((current) => ({ ...current, kind: value === "all" ? null : (value as KindFilterValue) }))
           }
           aria-label="按类型筛选"
         >
-          <ToggleGroupItem value="all">
-            全部
-          </ToggleGroupItem>
+          <ToggleGroupItem value="all">全部</ToggleGroupItem>
+          <ToggleGroupItem value="issues">仅异常</ToggleGroupItem>
           {KIND_FILTERS.map((option) => (
             <ToggleGroupItem
               key={option.value}
@@ -342,8 +470,20 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
         </Select>
       </div>
 
+      {pending.length > 0 && (
+        <div className="flex justify-center px-(--page-pad) pt-2">
+          <Button variant="outline" size="xs" onClick={flushPending}>
+            <ArrowUp aria-hidden />
+            有 {pending.length} 条新动态，点击查看
+          </Button>
+        </div>
+      )}
+
       <div
         ref={scrollRef}
+        onScroll={(event) => {
+          if (pending.length > 0 && event.currentTarget.scrollTop <= 20) flushPending();
+        }}
         className="mx-2.5 mt-3 mb-2 flex min-h-0 flex-1 flex-col overflow-y-auto text-(length:--text-dense)"
       >
         {state === "loading" && items.length === 0 ? (
@@ -353,8 +493,14 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
           </CenterNote>
         ) : state === "error" && items.length === 0 ? (
           <ErrorNote message={error} onRetry={() => fetchPage(filter, null)} />
-        ) : items.length === 0 ? (
-          <EmptyNote filtered={filtered} onClear={() => setFilter({ taskId: null, kind: null })} />
+        ) : visibleItems.length === 0 ? (
+          <EmptyNote
+            filtered={filtered}
+            onClear={() => {
+              setFilter({ taskId: null, kind: null });
+              setQuery("");
+            }}
+          />
         ) : (
           <>
             {days.map((group) => (
@@ -368,6 +514,8 @@ export function ActivityPage({ onNavigate, focusTask }: ActivityPageProps) {
                     entry={entry}
                     task={entry.taskId === null ? undefined : taskById.get(entry.taskId)}
                     fresh={freshIds.has(entry.id)}
+                    expanded={expandedId === entry.id}
+                    onToggleExpand={() => setExpandedId((current) => (current === entry.id ? null : entry.id))}
                     onNavigate={onNavigate}
                   />
                 ))}
@@ -405,59 +553,168 @@ interface ActivityRowProps {
   entry: ActivityEntry;
   task: TaskSnapshot | undefined;
   fresh: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
   onNavigate: Navigate;
 }
 
-function ActivityRow({ entry, task, fresh, onNavigate }: ActivityRowProps) {
+function ActivityRow({ entry, task, fresh, expanded, onToggleExpand, onNavigate }: ActivityRowProps) {
   const { icon: Icon, tone, label } = visual(entry);
   const description = describe(entry);
   const open = task ? () => onNavigate("rooms", { taskId: task.id }) : undefined;
   const name = task?.anchorName ?? entry.anchorName;
+  const detail = entry.detail ?? {};
+  const detailKind = str(detail.kind);
+  const filePath = str(detail.filePath) ?? str(detail.targetPath);
+  const sourcePath = str(detail.sourcePath);
+  const files = Array.isArray(detail.files) ? detail.files.filter((item): item is string => typeof item === "string") : [];
+  const stderr = str(detail.stderr);
+  const exitCode = typeof detail.exitCode === "number" ? detail.exitCode : null;
+
+  const actionButton = (() => {
+    if (entry.kind === "failure" && detailKind === "auth_required") {
+      return { label: "配置账号", onClick: () => onNavigate("settings", { settingsGroup: "accounts" }) };
+    }
+    if ((entry.kind === "failure" || entry.kind === "warning") && detailKind === "script") {
+      return { label: "检查脚本", onClick: () => onNavigate("settings", { settingsGroup: "script" }) };
+    }
+    if (open && tone === "failure") {
+      return { label: "处理", onClick: open };
+    }
+    return null;
+  })();
+
+  const copyDetail = async () => {
+    try {
+      await navigator.clipboard.writeText(buildCopyText(entry, name));
+      toast.success("已复制动态详情");
+    } catch (error) {
+      toast.error("复制失败", { description: String(error) });
+    }
+  };
+
+  const revealFile = async (target: string) => {
+    if (isMockBackend) {
+      toast.info("浏览器预览无法打开本地文件夹", { description: target });
+      return;
+    }
+    try {
+      await revealItemInDir(target);
+    } catch (error) {
+      toast.error("无法打开文件夹", { description: String(error) });
+    }
+  };
 
   return (
     <div
       className={cn(
-        "grid grid-cols-[44px_28px_minmax(0,1fr)_auto] items-center gap-2.5 border-b px-3.5 py-2.5 last:border-b-0",
+        "border-b last:border-b-0",
         fresh && "animate-in fade-in slide-in-from-top-1 duration-500 motion-reduce:animate-none",
       )}
     >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <time dateTime={new Date(entry.at).toISOString()} className="text-xs text-muted-foreground tabular-nums">
-            {formatClock(entry.at)}
-          </time>
-        </TooltipTrigger>
-        <TooltipContent>{formatDateTime(entry.at)}</TooltipContent>
-      </Tooltip>
-      <span className={cn("grid size-7 place-items-center rounded-full", TONE_CLASS[tone])} title={label}>
-        <Icon className="size-3.5" aria-hidden />
-        <span className="sr-only">{label}</span>
-      </span>
-      <div className="min-w-0">
-        <div className="truncate">
-          {open ? (
-            <Button variant="link" onClick={open} title="在直播间中查看">
-              {name}
-            </Button>
-          ) : (
-            <span className="font-medium text-muted-foreground" title="任务已删除">
-              {name || "已删除的任务"}
-            </span>
-          )}{" "}
-          <span className="select-text">{entry.message}</span>
-        </div>
-        {description && (
-          <div className="truncate text-xs text-muted-foreground select-text" title={description}>
-            {description}
+      <div
+        className="grid cursor-default grid-cols-[16px_44px_28px_minmax(0,1fr)_auto] items-center gap-2.5 px-3.5 py-2.5 hover:bg-accent/50"
+        onClick={(event) => {
+          if (event.target instanceof Element && event.target.closest("button, a")) return;
+          if (window.getSelection()?.toString()) return;
+          onToggleExpand();
+        }}
+      >
+        <span className="grid place-items-center text-muted-foreground" aria-hidden>
+          {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        </span>
+        <time
+          dateTime={new Date(entry.at).toISOString()}
+          title={formatDateTime(entry.at)}
+          className="text-xs text-muted-foreground tabular-nums"
+        >
+          {formatClock(entry.at)}
+        </time>
+        <span className={cn("grid size-7 place-items-center rounded-full", TONE_CLASS[tone])} title={label}>
+          <Icon className="size-3.5" aria-hidden />
+          <span className="sr-only">{label}</span>
+        </span>
+        <div className="min-w-0">
+          <div className={expanded ? "wrap-anywhere" : "truncate"}>
+            {open ? (
+              <Button variant="link" onClick={open} title="在直播间中查看">
+                {name}
+              </Button>
+            ) : (
+              <span className="font-medium text-muted-foreground" title="任务已删除">
+                {name || "已删除的任务"}
+              </span>
+            )}{" "}
+            <span className="select-text">{entry.message}</span>
           </div>
+          {description && !expanded && (
+            <div className="truncate text-xs text-muted-foreground select-text" title={description}>
+              {description}
+            </div>
+          )}
+        </div>
+        {actionButton ? (
+          <Button variant="outline" size="xs" onClick={actionButton.onClick}>
+            {actionButton.label}
+          </Button>
+        ) : (
+          <span />
         )}
       </div>
-      {open && tone === "failure" ? (
-        <Button variant="outline" size="xs" onClick={open}>
-          处理
-        </Button>
-      ) : (
-        <span />
+
+      {expanded && (
+        <div className="flex flex-col gap-2 bg-muted/35 py-2.5 pr-4 pl-[106px] text-xs">
+          <div className="text-muted-foreground tabular-nums select-text">
+            时间：{formatDateTime(entry.at)} · 类型：{label}
+          </div>
+          {description && <div className="wrap-anywhere text-muted-foreground select-text">{description}</div>}
+          {filePath && (
+            <div className="break-all text-muted-foreground select-text">
+              文件：<span className="text-foreground">{filePath}</span>
+            </div>
+          )}
+          {sourcePath && sourcePath !== filePath && (
+            <div className="break-all text-muted-foreground select-text">
+              源文件：<span className="text-foreground">{sourcePath}</span>
+            </div>
+          )}
+          {files.length > 0 && (
+            <div className="flex flex-col gap-0.5 text-muted-foreground select-text">
+              <span>分段文件（{files.length}）：</span>
+              {files.map((item) => (
+                <span key={item} className="break-all pl-2 text-foreground">
+                  {item}
+                </span>
+              ))}
+            </div>
+          )}
+          {exitCode !== null && (
+            <div className="text-muted-foreground tabular-nums select-text">退出码：{exitCode}</div>
+          )}
+          {stderr && (
+            <pre className="m-0 max-h-40 overflow-auto rounded-md border bg-background p-2 font-mono text-[11px] whitespace-pre-wrap break-all select-text">
+              {stderr}
+            </pre>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <Button variant="outline" size="xs" onClick={() => void copyDetail()}>
+              <Copy aria-hidden />
+              复制详情
+            </Button>
+            {filePath && (
+              <>
+                <Button variant="outline" size="xs" onClick={() => void revealFile(filePath)}>
+                  <FolderSearch aria-hidden />
+                  在文件夹中显示
+                </Button>
+                <Button variant="ghost" size="xs" onClick={() => onNavigate("library")}>
+                  <Library aria-hidden />
+                  前往录像库
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

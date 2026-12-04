@@ -42,6 +42,10 @@ export default function App() {
       const taskId = options.taskId;
       setTaskFocus((previous) => ({ taskId, seq: (previous?.seq ?? 0) + 1 }));
     }
+    if (options?.roomsGroup !== undefined) {
+      const group = options.roomsGroup;
+      setRoomsView((previous) => ({ ...previous, group }));
+    }
     if (options?.activityTaskId !== undefined) {
       const value = options.activityTaskId;
       setActivityFocus((previous) => ({ value, seq: (previous?.seq ?? 0) + 1 }));
@@ -58,6 +62,10 @@ export default function App() {
 
   const recordingCount = useMemo(
     () => (taskList.tasks ?? []).filter((task) => isRecordingActive(task.record)).length,
+    [taskList.tasks],
+  );
+  const needsActionCount = useMemo(
+    () => (taskList.tasks ?? []).filter((task) => task.display === "needsAction").length,
     [taskList.tasks],
   );
 
@@ -86,7 +94,12 @@ export default function App() {
     <TooltipProvider delayDuration={400}>
       {/* 侧栏占满高度；右侧是内容层和状态栏。 */}
       <div className="grid h-screen grid-cols-[var(--sidebar-width)_minmax(0,1fr)] bg-window">
-        <AppSidebar current={current} onNavigate={navigate} recordingCount={recordingCount} />
+        <AppSidebar
+          current={current}
+          onNavigate={navigate}
+          recordingCount={recordingCount}
+          needsActionCount={needsActionCount}
+        />
         <div className="flex min-h-0 min-w-0 flex-col">
           <main className="relative flex min-h-0 min-w-0 flex-1 bg-content">
             {pages
@@ -97,11 +110,11 @@ export default function App() {
                 </PageSlot>
               ))}
           </main>
-          <StatusBar tasks={taskList.tasks ?? []} />
+          <StatusBar tasks={taskList.tasks ?? []} onNavigate={navigate} />
         </div>
       </div>
       <SelectionMenu />
-      <DesktopDialogs />
+      <DesktopDialogs recordingCount={recordingCount} />
       <UpdateDialog />
       {/* 顶部居中，避免遮住详情面板底部的操作按钮和批量操作条。 */}
       <Toaster position="top-center" />

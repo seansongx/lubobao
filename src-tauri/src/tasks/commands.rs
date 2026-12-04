@@ -81,6 +81,14 @@ pub async fn start_recording(
 }
 
 #[tauri::command]
+pub async fn check_tasks_now(
+    manager: Manager<'_>,
+    ids: Vec<TaskId>,
+) -> CommandResult<Vec<TaskSnapshot>> {
+    blocking(&manager, move |tasks| tasks.check_now(&ids)).await
+}
+
+#[tauri::command]
 pub async fn get_settings(manager: Manager<'_>) -> CommandResult<Map<String, Value>> {
     blocking(&manager, |tasks| Ok(tasks.settings())).await
 }

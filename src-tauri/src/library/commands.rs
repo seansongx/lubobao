@@ -66,6 +66,18 @@ fn open_failed(error: impl std::fmt::Display, root: &Path) -> LibraryError {
     LibraryError::new(LibraryErrorKind::OpenFailed, error.to_string(), root)
 }
 
+fn active_recording_files(tasks: &TaskManager) -> Vec<PathBuf> {
+    tasks
+        .list()
+        .into_iter()
+        .filter_map(|task| match task.record {
+            crate::tasks::RecordState::Recording { file_path, .. }
+            | crate::tasks::RecordState::Finishing { file_path, .. } => Some(file_path),
+            _ => None,
+        })
+        .collect()
+}
+
 /// 列出录像根目录下 `path` 目录的内容；`path` 缺省为根目录。
 #[tauri::command]
 pub async fn list_library(
@@ -73,7 +85,14 @@ pub async fn list_library(
     path: Option<String>,
 ) -> LibraryResult<LibraryListing> {
     let relative = path.unwrap_or_default();
-    blocking(&manager, move |root| super::list_dir(root, &relative)).await
+    let tasks = Arc::clone(&manager);
+    blocking(&manager, move |root| {
+        let mut listing = super::list_dir(root, &relative)?;
+        let active = active_recording_files(&tasks);
+        super::mark_recording(&mut listing, root, &active);
+        Ok(listing)
+    })
+    .await
 }
 
 /// 根目录所在磁盘的剩余和总空间。很快，状态栏定时调用。
@@ -169,6 +188,20 @@ pub async fn create_library_root(manager: Manager<'_>) -> LibraryResult<()> {
                 root,
             )
         })
+    })
+    .await
+}
+
+/// 删除录像目录下的若干文件或子文件夹（禁止删除正在录制中的文件）。
+#[tauri::command]
+pub async fn delete_library_items(
+    manager: Manager<'_>,
+    paths: Vec<String>,
+) -> LibraryResult<Vec<String>> {
+    let tasks = Arc::clone(&manager);
+    blocking(&manager, move |root| {
+        let active = active_recording_files(&tasks);
+        super::delete_items(root, &paths, &active)
     })
     .await
 }

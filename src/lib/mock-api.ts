@@ -1939,6 +1939,19 @@ export function createMockBackend(): Backend {
       return result;
     },
 
+    async checkTasksNow(ids) {
+      const result: TaskSnapshot[] = [];
+      for (const task of tasks.filter((item) => ids.includes(item.id))) {
+        if (task.monitoring !== "enabled" || isActive(task.record)) continue;
+        const next = rederive(task, {
+          live: { state: "checking", since: Date.now() },
+        });
+        replace(next);
+        result.push(next);
+      }
+      return result;
+    },
+
     async startRecording(ids) {
       if (!stopSupported) return reject("not_implemented", "录制功能尚未接入");
       const result: TaskSnapshot[] = [];
@@ -2088,6 +2101,10 @@ export function createMockBackend(): Backend {
     },
     async createLibraryRoot() {
       console.info("[mock] 创建录像目录");
+    },
+    async deleteLibraryItems(paths) {
+      console.info("[mock] 删除录像项", paths);
+      return paths;
     },
 
     async revealLibraryItem(path) {

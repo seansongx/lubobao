@@ -562,3 +562,69 @@ mod usage_cache {
         );
     }
 }
+
+#[test]
+fn mark_recording_flags_active_file_and_parent_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let active_file = root.join("抖音").join("主播A").join("live.ts");
+    let other_file = root.join("抖音").join("主播A").join("old.mp4");
+    write_file(&active_file, 100, 1);
+    write_file(&other_file, 50, 0);
+
+    let mut top = list_dir(root, "").unwrap();
+    mark_recording(&mut top, root, std::slice::from_ref(&active_file));
+    assert!(top.entries[0].recording);
+
+    let mut sub = list_dir(root, "抖音/主播A").unwrap();
+    mark_recording(&mut sub, root, std::slice::from_ref(&active_file));
+    let live = sub.entries.iter().find(|e| e.name == "live.ts").unwrap();
+    let old = sub.entries.iter().find(|e| e.name == "old.mp4").unwrap();
+    assert!(live.recording);
+    assert!(!old.recording);
+}
+
+#[test]
+fn delete_items_removes_files_and_dirs_and_blocks_root_or_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let active_file = root.join("抖音").join("主播A").join("live.ts");
+    let done_file = root.join("抖音").join("主播A").join("done.mp4");
+    let empty_dir = root.join("快手").join("主播B");
+    write_file(&active_file, 100, 1);
+    write_file(&done_file, 50, 0);
+    fs::create_dir_all(&empty_dir).unwrap();
+
+    // 根目录不可删除
+    let root_err = delete_items(root, &["".to_string()], &[]).unwrap_err();
+    assert_eq!(root_err.kind, LibraryErrorKind::InvalidTarget);
+
+    // 正在录制的文件及其父目录不可删除
+    let file_err = delete_items(
+        root,
+        &["抖音/主播A/live.ts".to_string()],
+        std::slice::from_ref(&active_file),
+    )
+    .unwrap_err();
+    assert_eq!(file_err.kind, LibraryErrorKind::InvalidTarget);
+    let dir_err = delete_items(
+        root,
+        &["抖音".to_string()],
+        std::slice::from_ref(&active_file),
+    )
+    .unwrap_err();
+    assert_eq!(dir_err.kind, LibraryErrorKind::InvalidTarget);
+    assert!(active_file.exists());
+
+    // 普通文件和空目录可正常删除
+    let removed = delete_items(
+        root,
+        &["抖音/主播A/done.mp4".to_string(), "快手".to_string()],
+        std::slice::from_ref(&active_file),
+    )
+    .unwrap();
+    assert_eq!(removed.len(), 2);
+    assert!(!done_file.exists());
+    assert!(!root.join("快手").exists());
+    assert!(active_file.exists());
+}

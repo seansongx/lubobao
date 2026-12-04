@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatBytes } from "@/components/format";
+import type { Navigate } from "@/components/navigation";
 import { useDiskSpace } from "@/components/use-library-space";
 import { api, SETTINGS_CHANGED_EVENT, type FfmpegStatus, type TaskSnapshot } from "@/lib/api";
 import { useFfmpegStatus, useSchedulerStatus } from "@/lib/use-backend";
@@ -14,19 +15,31 @@ import { formatBitrate, isRecordingActive } from "@/pages/rooms/format";
 interface StatusItemProps {
   hint: ReactNode;
   className?: string;
+  onClick?: () => void;
   children: ReactNode;
 }
 
 // 开发调试面板（src/dev/debug-panel.tsx）：只在开发构建里加载，正式构建里这个分支和模块都会被摇掉。
 const DebugPanel = import.meta.env.DEV ? lazy(() => import("@/dev/debug-panel")) : null;
 
-function StatusItem({ hint, className, children }: StatusItemProps) {
+function StatusItem({ hint, className, onClick, children }: StatusItemProps) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className={cn("flex min-w-0 items-center gap-1.5 whitespace-nowrap", className)} tabIndex={0}>
-          {children}
-        </span>
+        {onClick ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={onClick}
+            className={cn("min-w-0 gap-1.5 whitespace-nowrap px-1.5 font-normal", className)}
+          >
+            {children}
+          </Button>
+        ) : (
+          <span className={cn("flex min-w-0 items-center gap-1.5 whitespace-nowrap", className)} tabIndex={0}>
+            {children}
+          </span>
+        )}
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-sm whitespace-normal">
         {hint}
@@ -94,7 +107,7 @@ function describeFfmpeg(status: FfmpegStatus | null): FfmpegView {
   }
 }
 
-function FfmpegItem() {
+function FfmpegItem({ onOpen }: { onOpen: () => void }) {
   const status = useFfmpegStatus();
   const [retrying, setRetrying] = useState(false);
   const view = describeFfmpeg(status);
@@ -108,6 +121,7 @@ function FfmpegItem() {
     <span className="flex min-w-0 items-center gap-1.5">
       <StatusItem
         hint={view.hint}
+        onClick={onOpen}
         className={cn(
           view.tone === "error" && "text-destructive",
           view.tone === "warning" && "text-status-retrying",
@@ -135,7 +149,7 @@ function FfmpegItem() {
 /** 默认最低提醒线：剩余空间低于 max(5 GB, 用户停止阈值 × 1.5) 时用琥珀色提醒。 */
 const MIN_LOW_DISK_BYTES = 5 * 1024 ** 3;
 
-function DiskItem() {
+function DiskItem({ onOpen }: { onOpen: () => void }) {
   const { space: stats, failed } = useDiskSpace();
   const [thresholdGb, setThresholdGb] = useState(2);
 
@@ -178,7 +192,7 @@ function DiskItem() {
           .join("");
 
   return (
-    <StatusItem hint={hint} className={cn(low && "text-status-retrying")}>
+    <StatusItem hint={hint} onClick={onOpen} className={cn(low && "text-status-retrying")}>
       {low ? <AlertTriangle className="size-3.5" aria-hidden /> : <HardDrive className="size-3.5" aria-hidden />}
       磁盘余量 <span className="tabular-nums">{available === null ? "—" : formatBytes(available)}</span>
     </StatusItem>
@@ -186,7 +200,7 @@ function DiskItem() {
 }
 
 /** 下次检测倒计时：自己每秒刷新，不牵动整条状态栏。 */
-function NextCheckItem() {
+function NextCheckItem({ onOpen }: { onOpen: () => void }) {
   const status = useSchedulerStatus();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -209,14 +223,14 @@ function NextCheckItem() {
     }
   }
   return (
-    <StatusItem hint={hint} className="ml-auto">
+    <StatusItem hint={hint} onClick={onOpen} className="ml-auto">
       <Timer className="size-3.5" aria-hidden />
       下次检测 <span className="tabular-nums">{label}</span>
     </StatusItem>
   );
 }
 
-export function StatusBar({ tasks }: { tasks: readonly TaskSnapshot[] }) {
+export function StatusBar({ tasks, onNavigate }: { tasks: readonly TaskSnapshot[]; onNavigate: Navigate }) {
   const recordingCount = tasks.filter((task) => isRecordingActive(task.record)).length;
   const bitrateKbps = tasks.reduce(
     (sum, task) => sum + (task.record.state === "recording" ? task.record.bitrateKbps : 0),
@@ -224,10 +238,10 @@ export function StatusBar({ tasks }: { tasks: readonly TaskSnapshot[] }) {
   );
 
   return (
-    <footer className="flex h-6 shrink-0 items-center gap-3 overflow-hidden border-t bg-statusbar px-3 text-(length:--text-small) text-muted-foreground">
-      <FfmpegItem />
+    <footer className="flex h-6 shrink-0 items-center gap-2 overflow-hidden border-t bg-statusbar px-3 text-(length:--text-small) text-muted-foreground">
+      <FfmpegItem onOpen={() => onNavigate("settings", { settingsGroup: "components" })} />
       <Separator orientation="vertical" />
-      <StatusItem hint="正在录制的任务数">
+      <StatusItem hint="正在录制的任务数，点击查看" onClick={() => onNavigate("rooms", { roomsGroup: "recording" })}>
         <span className="size-[7px] rounded-full bg-status-recording" aria-hidden />
         录制中 <span className="tabular-nums">{recordingCount}</span>
       </StatusItem>
@@ -237,8 +251,8 @@ export function StatusBar({ tasks }: { tasks: readonly TaskSnapshot[] }) {
         <span className="tabular-nums">{bitrateKbps > 0 ? formatBitrate(bitrateKbps) : "—"}</span>
       </StatusItem>
       <Separator orientation="vertical" />
-      <DiskItem />
-      <NextCheckItem />
+      <DiskItem onOpen={() => onNavigate("library")} />
+      <NextCheckItem onOpen={() => onNavigate("settings", { settingsGroup: "check" })} />
       {DebugPanel && (
         <>
           <Separator orientation="vertical" />

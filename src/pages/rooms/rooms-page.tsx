@@ -9,12 +9,15 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Search,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
 
 import type { Navigate, TaskFocusRequest } from "@/components/navigation";
+import { usePageActive } from "@/components/page-activity";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -24,7 +27,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { TaskId, TaskSnapshot } from "@/lib/api";
 import { useAppCommand } from "@/lib/app-commands";
-import { withShortcut } from "@/lib/platform";
+import { isEditable } from "@/lib/native-behavior";
+import { hasModifier, withShortcut } from "@/lib/platform";
 import type { TaskList } from "@/lib/use-backend";
 import { cn } from "@/lib/utils";
 import { AddTaskDialog } from "@/pages/rooms/add-task-dialog";
@@ -37,7 +41,7 @@ import {
   type RoomsView,
   type StatusGroup,
 } from "@/pages/rooms/rooms-view";
-import { setMonitoring } from "@/pages/rooms/task-actions";
+import { canCheckNow, checkTasksNow, setMonitoring, stopRecordings } from "@/pages/rooms/task-actions";
 import { TaskContextMenu } from "@/pages/rooms/task-context-menu";
 import { TaskInspector } from "@/pages/rooms/task-inspector";
 import { StatusMark } from "@/pages/rooms/task-status";
@@ -192,6 +196,78 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
     if (ok) unselect(ids);
   }
 
+  async function batchCheckNow() {
+    const ids = selected.filter(canCheckNow).map((task) => task.id);
+    if (ids.length === 0) return;
+    setBatchBusy(true);
+    const ok = await checkTasksNow(ids);
+    setBatchBusy(false);
+    if (ok) unselect(ids);
+  }
+
+  async function batchStopRecording() {
+    const ids = selected.filter((task) => task.record.state === "recording").map((task) => task.id);
+    if (ids.length === 0) return;
+    setBatchBusy(true);
+    const ok = await stopRecordings(ids);
+    setBatchBusy(false);
+    if (ok) unselect(ids);
+  }
+
+  const checkableSelectedCount = selected.filter(canCheckNow).length;
+  const recordingSelectedCount = selected.filter((task) => task.record.state === "recording").length;
+
+  const pageActive = usePageActive();
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const activeIdRef = useRef(view.activeId);
+  activeIdRef.current = view.activeId;
+
+  // 键盘导航：上下方向键切换选中行，Ctrl/Cmd+A 全选当前可见行。
+  useEffect(() => {
+    if (!pageActive) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.isComposing || isEditable(event.target)) return;
+      if (
+        document.querySelector(
+          "[role=dialog][data-state=open], [role=alertdialog][data-state=open], [role=menu][data-state=open], [data-slot=select-content][data-state=open]",
+        )
+      ) {
+        return;
+      }
+      const list = visibleRef.current;
+      if (list.length === 0) return;
+      const mod = hasModifier(event) && !event.altKey && !event.shiftKey;
+      if (mod && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        onViewChange((current) => ({
+          ...current,
+          rowSelection: Object.fromEntries(list.map((task) => [String(task.id), true as const])),
+        }));
+        return;
+      }
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        const currentIndex = list.findIndex((task) => task.id === activeIdRef.current);
+        const nextIndex =
+          event.key === "ArrowDown"
+            ? currentIndex < 0
+              ? 0
+              : Math.min(currentIndex + 1, list.length - 1)
+            : currentIndex < 0
+              ? list.length - 1
+              : Math.max(currentIndex - 1, 0);
+        const nextId = list[nextIndex].id;
+        onViewChange((current) => (current.activeId === nextId ? current : { ...current, activeId: nextId }));
+        document
+          .querySelector<HTMLElement>(`tr[data-task-id="${nextId}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pageActive, onViewChange]);
+
   const onDeleted = useCallback(
     (ids: TaskId[]) => {
       unselect(ids);
@@ -345,7 +421,13 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
                 )}
               >
                 {visible.length > 0 ? (
-                  <TaskContextMenu tasks={visible} onActivate={onActivate} onEdit={openEdit} onDelete={openDelete}>
+                  <TaskContextMenu
+                    tasks={visible}
+                    selectedTasks={selected}
+                    onActivate={onActivate}
+                    onEdit={openEdit}
+                    onDelete={openDelete}
+                  >
                     <TaskTable
                       tasks={visible}
                       sorting={view.sorting}
@@ -376,6 +458,18 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
                     className="pointer-events-auto flex items-center gap-1 rounded-xl bg-popover py-1 pr-1 pl-3.5 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
                   >
                     <span className="mr-1.5 text-(length:--text-dense) whitespace-nowrap tabular-nums">已选 {selected.length} 项</span>
+                    {checkableSelectedCount > 0 && (
+                      <Button variant="ghost" size="sm" onClick={() => void batchCheckNow()} disabled={batchBusy}>
+                        <RefreshCw aria-hidden />
+                        立即检测
+                      </Button>
+                    )}
+                    {recordingSelectedCount > 0 && (
+                      <Button variant="ghost" size="sm" onClick={() => void batchStopRecording()} disabled={batchBusy}>
+                        <Square aria-hidden />
+                        停止录制
+                      </Button>
+                    )}
                     <Button variant="ghost" size="sm" onClick={() => void batchMonitoring(true)} disabled={batchBusy}>
                       <Play aria-hidden />
                       开始监控
@@ -514,13 +608,14 @@ function SearchBox({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && value) {
+          if (event.key === "Escape") {
             event.preventDefault();
-            onChange("");
+            if (value) onChange("");
+            else event.currentTarget.blur();
           }
         }}
-        placeholder="搜索主播或房间号"
-        aria-label="搜索主播"
+        placeholder="搜索主播、房间号、标题或平台"
+        aria-label="搜索主播、房间号、标题或平台"
         title={withShortcut("搜索", "F")}
         spellCheck={false}
         autoComplete="off"

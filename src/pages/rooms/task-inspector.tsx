@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Circle, ExternalLink, FolderOpen, Loader2, Pause, Pencil, Play, Square, Trash2, X } from "lucide-react";
+import { Circle, Copy, ExternalLink, FolderOpen, Library, Loader2, Pause, Pencil, Play, RefreshCw, Square, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
 
 import type { Navigate } from "@/components/navigation";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,9 @@ import {
 } from "@/pages/rooms/format";
 import { Notice } from "@/pages/rooms/notice";
 import {
+  canCheckNow,
   canRestartRecording,
+  checkTasksNow,
   openFolder,
   openInBrowser,
   setMonitoring,
@@ -122,17 +125,56 @@ function StateCell({ label, value, reason }: { label: string; value: string; rea
   );
 }
 
-function KeyValues({ rows }: { rows: [string, ReactNode, string?][] }) {
+interface KeyValueRow {
+  label: string;
+  value: ReactNode;
+  title?: string;
+  wrap?: boolean;
+  copyText?: string;
+}
+
+function KeyValues({ rows }: { rows: ([string, ReactNode, string?] | KeyValueRow)[] }) {
+  const copy = (label: string, text: string) => {
+    navigator.clipboard.writeText(text).then(
+      () => toast.success(`已复制${label}`),
+      (error: unknown) => toast.error("复制失败", { description: String(error) }),
+    );
+  };
   return (
     <dl className="m-0 grid grid-cols-[64px_minmax(0,1fr)] gap-y-1.5 text-(length:--text-dense)">
-      {rows.map(([key, value, title]) => (
-        <div key={key} className="contents">
-          <dt className="text-muted-foreground">{key}</dt>
-          <dd className="m-0 truncate tabular-nums select-text" title={title}>
-            {value}
-          </dd>
-        </div>
-      ))}
+      {rows.map((entry) => {
+        const row: KeyValueRow = Array.isArray(entry)
+          ? { label: entry[0], value: entry[1], title: entry[2] }
+          : entry;
+        return (
+          <div key={row.label} className="contents">
+            <dt className="text-muted-foreground">{row.label}</dt>
+            <dd className="m-0 flex min-w-0 items-start gap-1">
+              <span
+                className={cn(
+                  "min-w-0 flex-1 tabular-nums select-text",
+                  row.wrap ? "whitespace-pre-wrap break-words" : "truncate",
+                )}
+                title={row.title}
+              >
+                {row.value}
+              </span>
+              {row.copyText && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`复制${row.label}`}
+                  title={`复制${row.label}`}
+                  onClick={() => copy(row.label, row.copyText!)}
+                >
+                  <Copy aria-hidden />
+                </Button>
+              )}
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }
@@ -150,14 +192,15 @@ interface TaskInspectorProps {
 /** 回调由页面用 useCallback 固定，只有当前任务的快照变化时才重渲染。 */
 export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit, onDelete, onShowActivity, onNavigate }: TaskInspectorProps) {
   const { entries: activity, failed: activityFailed } = useTaskActivity(task.id);
-  const [busy, setBusy] = useState<"stop" | "start" | "monitor" | null>(null);
+  const [busy, setBusy] = useState<"stop" | "start" | "monitor" | "check" | null>(null);
   const recording = isRecordingActive(task.record);
   const paused = task.monitoring === "paused";
   const canRestart = canRestartRecording(task);
+  const canCheck = canCheckNow(task);
   const live = describeLive(task.live);
   const record = describeRecord(task);
 
-  async function run(kind: "stop" | "start" | "monitor", action: () => Promise<unknown>) {
+  async function run(kind: "stop" | "start" | "monitor" | "check", action: () => Promise<unknown>) {
     setBusy(kind);
     try {
       await action();
@@ -194,6 +237,12 @@ export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit
         <div className="flex items-center justify-between gap-2">
           <TaskStatus task={task} />
         </div>
+
+        {task.live.state === "live" && task.live.title && (
+          <p className="m-0 text-(length:--text-ui) font-medium leading-snug wrap-anywhere select-text">
+            {task.live.title}
+          </p>
+        )}
 
         {task.displayReason && (() => {
           const fix = onNavigate
@@ -237,8 +286,12 @@ export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit
           <Section title="当前录制">
             <KeyValues
               rows={[
-                ["文件", task.record.filePath.split(/[\\/]/).pop() ?? task.record.filePath, task.record.filePath],
-                ["位置", task.record.filePath, task.record.filePath],
+                {
+                  label: "文件",
+                  value: task.record.filePath.split(/[\\/]/).pop() ?? task.record.filePath,
+                  title: task.record.filePath,
+                  copyText: task.record.filePath,
+                },
                 ["已录", <Elapsed since={task.record.startedAt} />, `开始于 ${formatDateTime(task.record.startedAt)}`],
                 ...(task.record.state === "recording"
                   ? ([
@@ -256,8 +309,8 @@ export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit
             rows={[
               ["画质", qualityLabels[task.quality]],
               ["录制方式", task.notifyOnly ? "仅通知，不录制" : "开播自动录制"],
-              ["链接", task.url, task.url],
-              ...(task.note ? ([["备注", task.note, task.note]] as [string, ReactNode, string][]) : []),
+              { label: "链接", value: task.url, title: task.url, copyText: task.url },
+              ...(task.note ? [{ label: "备注", value: task.note, wrap: true }] : []),
               ["添加于", formatDateTime(task.createdAt)],
             ]}
           />
@@ -329,9 +382,23 @@ export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit
             {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
           </IconAction>
         )}
+        {canCheck && (
+          <IconAction
+            label="立即检测"
+            disabled={busy !== null}
+            onClick={() => void run("check", () => checkTasksNow([task.id]))}
+          >
+            {busy === "check" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+          </IconAction>
+        )}
         <IconAction label="编辑" onClick={() => onEdit(task.id)}>
           <Pencil aria-hidden />
         </IconAction>
+        {onNavigate && (
+          <IconAction label="前往录像库" onClick={() => onNavigate("library")}>
+            <Library aria-hidden />
+          </IconAction>
+        )}
         <IconAction label="打开文件夹" onClick={() => void openFolder(task)}>
           <FolderOpen aria-hidden />
         </IconAction>

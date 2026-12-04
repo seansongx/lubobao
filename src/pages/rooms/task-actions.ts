@@ -36,6 +36,36 @@ export async function stopRecording(task: TaskSnapshot): Promise<void> {
   }
 }
 
+export async function stopRecordings(ids: TaskId[]): Promise<boolean> {
+  try {
+    const result = await api.stopRecording(ids);
+    toast.success(`已请求停止 ${result.length} 个任务的录制`);
+    return true;
+  } catch (error) {
+    reportError("停止录制", error);
+    return false;
+  }
+}
+
+export async function checkTasksNow(ids: TaskId[]): Promise<boolean> {
+  try {
+    const result = await api.checkTasksNow(ids);
+    if (result.length === 0) {
+      toast.info("所选任务当前无法立即检测", { description: "仅对监控中且未在录制的任务生效。" });
+      return false;
+    }
+    toast.success(result.length === 1 ? `正在立即检测 ${result[0].anchorName}` : `正在立即检测 ${result.length} 个任务`);
+    return true;
+  } catch (error) {
+    reportError("立即检测", error);
+    return false;
+  }
+}
+
+export function canCheckNow(task: TaskSnapshot): boolean {
+  return task.monitoring === "enabled" && !isRecordingActive(task.record);
+}
+
 export async function startRecording(task: TaskSnapshot): Promise<void> {
   try {
     const result = await api.startRecording([task.id]);
