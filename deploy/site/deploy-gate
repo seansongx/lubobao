@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#
+# 部署入口（所有项目共用），装在服务器 /usr/local/bin/deploy-gate，root 所有。
+# deploy 用户的每把部署密钥都用 command= 绑定到这里，只能执行对应项目的入口脚本：
+#   command="/usr/local/bin/deploy-gate meow",restrict ssh-ed25519 AAAA… meow-deploy
+# SSH 客户端传来的命令（SSH_ORIGINAL_COMMAND）按空格拆成参数，交给 /opt/<项目>/bin/deploy-entry 自己校验。
+# 不经过 shell 解释，引号、分号、$() 都只是普通字符。
+
+set -Eeuo pipefail
+
+project="${1:-}"
+[[ "$project" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || {
+    echo "deploy-gate：项目名无效" >&2
+    exit 2
+}
+
+entry="/opt/$project/bin/deploy-entry"
+# 入口脚本必须归 root 且只有 root 能改，否则拒绝（防止 deploy 用户自己换掉它）
+[[ -f "$entry" && "$(stat -c '%u' "$entry")" == 0 && ! -w "$entry" ]] \
+    && [[ "$(stat -c '%u' "$(dirname "$entry")")" == 0 && ! -w "$(dirname "$entry")" ]] || {
+    echo "deploy-gate：$entry 不存在或不归 root" >&2
+    exit 2
+}
+
+read -r -a args <<< "${SSH_ORIGINAL_COMMAND:-}"
+exec bash "$entry" "${args[@]+"${args[@]}"}"

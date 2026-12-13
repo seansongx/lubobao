@@ -1,10 +1,15 @@
-# 把 website/ 同步到官网服务器（lubobao.xiaofany.com）。
+# 把 website/ 发布到官网服务器（lubobao.xiaofany.com）。
 #
-# 只在 main 分支 website/ 有改动时或手动运行，不响应 PR。部署用的钥匙在服务器上被限定为只能同步网站目录。
+# 只在 main 分支 website/ 有改动时或手动运行，不响应 PR。做法和服务器上其他项目一样：
+# 把 website/ 打成只含文件的镜像推到阿里云 ACR 个人版，再用部署密钥 SSH 到 deploy 用户，
+# 执行「deploy <版本号> <镜像摘要>」。这把密钥在服务器上被限定为 deploy-gate lubobao，
+# 开不了 shell，也不能传文件；服务器用自己的脚本按摘要拉取、解出文件并切换版本（见 deploy/site/）。
+# ACR 凭据只在发布时经 SSH 的标准输入传过去，用完即弃，不保存在服务器上。
 #
-# 需要的 Secret：SITE_DEPLOY_HOST、SITE_DEPLOY_USER、SITE_DEPLOY_SSH_KEY、SITE_DEPLOY_KNOWN_HOSTS；
-# 可选变量：SITE_DEPLOY_PORT（默认 22）、SITE_URL（默认 https://lubobao.xiaofany.com）。
-# 没有配置 Secret 时只输出提示，任务照常成功。
+# 需要的变量：ACR_REGISTRY（公网地址，不带 -vpc）、ACR_NAMESPACE；可选 ACR_REPOSITORY（默认 lubobao-site）、
+# SITE_DEPLOY_USER（默认 deploy）、SITE_DEPLOY_PORT（默认 22）、SITE_URL（默认 https://lubobao.xiaofany.com）。
+# 需要的 Secret：ACR_USERNAME、ACR_PASSWORD、SITE_DEPLOY_HOST、SITE_DEPLOY_SSH_KEY、SITE_DEPLOY_KNOWN_HOSTS。
+# 没有配置齐时只输出提示，任务照常成功。
 
 name: Deploy website
 
@@ -15,6 +20,7 @@ on:
       - "website/**"
       - ".github/workflows/deploy-site.yml"
       - "scripts/version-site-assets.mjs"
+      - "deploy/site/**"
   workflow_dispatch:
 
 permissions:
@@ -36,18 +42,20 @@ jobs:
       - name: Check configuration
         id: config
         env:
-          DEPLOY_HOST: ${{ secrets.SITE_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.SITE_DEPLOY_USER }}
-          SSH_KEY: ${{ secrets.SITE_DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.SITE_DEPLOY_KNOWN_HOSTS }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          SITE_DEPLOY_HOST: ${{ secrets.SITE_DEPLOY_HOST }}
+          SITE_DEPLOY_SSH_KEY: ${{ secrets.SITE_DEPLOY_SSH_KEY }}
+          SITE_DEPLOY_KNOWN_HOSTS: ${{ secrets.SITE_DEPLOY_KNOWN_HOSTS }}
         run: |
-          missing=""
-          [[ -n "$DEPLOY_HOST" ]] || missing="$missing SITE_DEPLOY_HOST"
-          [[ -n "$DEPLOY_USER" ]] || missing="$missing SITE_DEPLOY_USER"
-          [[ -n "$SSH_KEY" ]] || missing="$missing SITE_DEPLOY_SSH_KEY"
-          [[ -n "$KNOWN_HOSTS" ]] || missing="$missing SITE_DEPLOY_KNOWN_HOSTS"
-          if [[ -n "$missing" ]]; then
-            echo "::notice title=跳过官网部署::未配置 Secret:${missing}。"
+          missing=()
+          for name in ACR_REGISTRY ACR_NAMESPACE ACR_USERNAME ACR_PASSWORD SITE_DEPLOY_HOST SITE_DEPLOY_SSH_KEY SITE_DEPLOY_KNOWN_HOSTS; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::notice title=跳过官网部署::未配置变量或 Secret：${missing[*]}。"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -73,6 +81,29 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         run: node scripts/version-site-assets.mjs website
 
+      # 镜像里只有网站文件（/site），不运行。版本号用提交哈希前 12 位，只作标签；服务器按摘要拉取
+      - name: Build and push site image
+        id: image
+        if: steps.config.outputs.ready == 'true'
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+          ACR_REPOSITORY: ${{ vars.ACR_REPOSITORY || 'lubobao-site' }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          version="${GITHUB_SHA::12}"
+          ref="$ACR_REGISTRY/$ACR_NAMESPACE/$ACR_REPOSITORY:$version"
+          printf '%s' "$ACR_PASSWORD" | docker login "$ACR_REGISTRY" --username "$ACR_USERNAME" --password-stdin
+          printf 'FROM scratch\nCOPY . /site/\n' | docker build --platform linux/amd64 -t "$ref" -f - website
+          docker push "$ref"
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" | grep -m1 -oE 'sha256:[a-f0-9]{64}' || true)"
+          docker logout "$ACR_REGISTRY"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::没拿到镜像摘要：$digest"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "镜像 $ref@$digest"
+
       - name: Configure SSH
         if: steps.config.outputs.ready == 'true'
         env:
@@ -97,20 +128,23 @@ jobs:
           ssh-keygen -F "$host" -f ~/.ssh/site_known_hosts > /dev/null \
             || { echo "::error::SITE_DEPLOY_KNOWN_HOSTS 里没有与 SITE_DEPLOY_HOST 对应的记录：每行开头的主机名要与 SITE_DEPLOY_HOST 完全一致（IP 对 IP、域名对域名；端口不是 22 时写成 [主机]:端口）"; exit 1; }
 
-      # 服务器端把路径限定在网站目录，这里的目标 "./" 就是该目录。
-      # --checksum 只传内容变化的文件；--delay-updates 先传到临时文件，全部传完再一起换上。
-      - name: Sync website
+      # 只传版本号和镜像摘要，ACR 凭据经标准输入传；服务器用自己的脚本和 VPC 地址拉取并切换版本
+      - name: Deploy to server
         if: steps.config.outputs.ready == 'true'
         env:
+          VERSION: ${{ steps.image.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
           DEPLOY_HOST: ${{ secrets.SITE_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.SITE_DEPLOY_USER }}
+          DEPLOY_USER: ${{ vars.SITE_DEPLOY_USER || 'deploy' }}
           DEPLOY_PORT: ${{ vars.SITE_DEPLOY_PORT || '22' }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
         run: |
-          rsync -rlz --checksum --delete --delay-updates --chmod=D755,F644 -p \
-            --exclude='.*' \
-            -e "ssh -i $HOME/.ssh/site_deploy_key -p $DEPLOY_PORT -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/site_known_hosts -o ConnectTimeout=20" \
-            --itemize-changes \
-            website/ "$DEPLOY_USER@$DEPLOY_HOST:./"
+          printf '%s\n%s\n' "$ACR_USERNAME" "$ACR_PASSWORD" \
+            | ssh -i "$HOME/.ssh/site_deploy_key" -p "$DEPLOY_PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+                -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/site_known_hosts" \
+                -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+                "$DEPLOY_USER@$DEPLOY_HOST" "deploy $VERSION $DIGEST"
 
       - name: Check live site
         if: steps.config.outputs.ready == 'true'

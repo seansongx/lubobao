@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#
+# 官网（lubobao.xiaofany.com）的部署入口，装在服务器 /opt/lubobao/bin/deploy-entry（root 所有），
+# 由 /usr/local/bin/deploy-gate 调用，以 deploy 用户执行。GitHub Actions 的部署密钥在
+# /home/deploy/.ssh/authorized_keys 里被限定为
+#   command="/usr/local/bin/deploy-gate lubobao",restrict ssh-ed25519 …
+# 所以它只能做这里列出的事：
+#
+#   deploy <版本号> <镜像摘要>   按摘要从 ACR 拉网站镜像 → 解出文件 → 切换到新版本。
+#                                标准输入两行：ACR 用户名、密码（只用于这次拉取，不保存）
+#
+# 发布脚本和镜像仓库地址固定在 /opt/lubobao/bin，客户端只能指定摘要，换不了脚本和镜像来源。
+# 回滚用你自己的账号在服务器上执行，见 deploy/site/install.sh 开头的说明。
+
+set -Eeuo pipefail
+
+BIN="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+case "${1:-}" in
+    deploy)
+        [[ $# -eq 3 ]] || {
+            echo "用法：deploy <版本号> <镜像摘要>" >&2
+            exit 2
+        }
+        [[ "$2" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ ]] || {
+            echo "版本号无效" >&2
+            exit 2
+        }
+        [[ "$3" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+            echo "镜像摘要无效" >&2
+            exit 2
+        }
+        exec bash "$BIN/release.sh" deploy "$2" "$3" --registry-login
+        ;;
+    *)
+        echo "不允许的操作。部署密钥只能执行：deploy <版本号> <镜像摘要>" >&2
+        exit 2
+        ;;
+esac
