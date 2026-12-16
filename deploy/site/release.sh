@@ -2,7 +2,7 @@
 #
 # 在服务器上发布或回滚官网（lubobao.xiaofany.com）。以 deploy 用户执行。见 deploy/site/install.sh 开头的说明。
 # 镜像里只有网站文件（/site），不运行容器：拉取后解出到站点目录的 releases/<版本>/，再把 current 链接切过去。
-# Caddy 的站点根目录是 /www/wwwroot/lubobao.xiaofany.com/current，切换链接即生效，不用重载 Caddy。
+# Caddy 的站点根目录是 /opt/lubobao/site/current，切换链接即生效，不用重载 Caddy。
 #
 # 用法：
 #   release.sh deploy <版本号> <镜像摘要> [--registry-login]
@@ -14,7 +14,7 @@ set -Eeuo pipefail
 
 APP_HOME="${APP_HOME:-/opt/lubobao}"
 BIN="$APP_HOME/bin"
-SITE_ROOT="${SITE_ROOT:-/www/wwwroot/lubobao.xiaofany.com}"
+SITE_ROOT="${SITE_ROOT:-/opt/lubobao/site}"
 RELEASES="$SITE_ROOT/releases"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
 # 少了这些文件官网或一键安装就坏了，解出来后先检查

@@ -14,9 +14,9 @@
 #   - deploy 用户：不设密码、只能用密钥登录、无 sudo，加入 docker 组
 #   - /usr/local/bin/deploy-gate：所有项目共用的部署入口（root 所有），和其他项目仓库里的保持一字不差
 #   - /opt/lubobao：归 deploy，放发布锁；/opt/lubobao/bin 放发布脚本和镜像仓库地址，归 root，deploy 只能执行不能改
-#   - /www/wwwroot/lubobao.xiaofany.com：归 deploy，下面是 releases/<版本>/ 和指向当前版本的 current 链接。
+#   - /opt/lubobao/site：归 deploy，下面是 releases/<版本>/ 和指向当前版本的 current 链接。
 #     第一次安装时把目录里原有的网站文件复制成 releases/initial 并指向它，原文件不动。
-# Caddy 的站点根目录要设成 /www/wwwroot/lubobao.xiaofany.com/current（一次性，改 /opt/caddy/conf/Caddyfile 后
+# Caddy 的站点根目录要设成 /opt/lubobao/site/current（一次性，改 /opt/caddy/conf/Caddyfile 后
 # validate、reload），之后可以删掉站点目录顶层的旧文件。
 # 本目录的脚本改了以后要重新执行一次，Actions 不会更新它们。
 #
@@ -32,13 +32,13 @@
 #
 # 运维（在服务器上以 root 登录后，用 deploy 的身份执行，免得留下 root 所有的文件）：
 #   sudo -u deploy bash /opt/lubobao/bin/release.sh rollback   # 切回上一版本
-#   ls -l /www/wwwroot/lubobao.xiaofany.com                    # current、previous 指向哪个版本
+#   ls -l /opt/lubobao/site                    # current、previous 指向哪个版本
 # 作废部署密钥：删掉 /home/deploy/.ssh/authorized_keys 里 deploy-gate lubobao 那一行。
 
 set -Eeuo pipefail
 
 APP=lubobao
-SITE_ROOT=/www/wwwroot/lubobao.xiaofany.com
+SITE_ROOT=/opt/lubobao/site
 FILES=(deploy-gate deploy-entry release.sh install.sh)
 
 # ---------------- 本机：打包脚本，传到服务器执行 ----------------
