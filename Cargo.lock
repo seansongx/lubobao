@@ -2552,10 +2552,13 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 name = "lubobao"
 version = "0.3.0"
 dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
  "getrandom 0.3.4",
  "libc",
  "log",
  "lubobao-core",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",
@@ -2568,11 +2571,13 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tempfile",
  "tokio",
  "trash",
  "webview2-com",
  "window-vibrancy",
  "windows-core",
+ "windows-registry",
 ]
 
 [[package]]

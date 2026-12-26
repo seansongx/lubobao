@@ -34,6 +34,10 @@ tauri-plugin-window-state = "2"
 tauri-plugin-log = "2"
 log.workspace = true
 getrandom = "0.3"
+reqwest.workspace = true
+# 授权文件验签和设备标识（licensing）。rustls 已经在用这个库，不多编译一份。
+aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "aws-lc-sys"] }
+base64 = "0.23"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
@@ -45,6 +49,7 @@ trash = "5"
 window-vibrancy = "0.8"
 webview2-com = "0.39"
 windows-core = "0.62"
+windows-registry = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
@@ -53,4 +58,5 @@ tokio = { workspace = true, features = ["signal"] }
 
 # 模拟运行时，测试 desktop::update 按顺序尝试多个升级接口（本地假服务器）。
 [dev-dependencies]
+tempfile.workspace = true
 tauri = { version = "2", features = ["tray-icon", "test"] }

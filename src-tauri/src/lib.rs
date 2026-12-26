@@ -1,6 +1,7 @@
 pub mod desktop;
 pub mod ffmpeg;
 pub mod library;
+pub mod licensing;
 pub use lubobao_core::platforms;
 pub use lubobao_core::recorder;
 pub mod scheduler;
@@ -83,6 +84,7 @@ pub fn run() {
             tasks::tauri_glue::init(app.handle())?;
             scheduler::tauri_glue::init(app.handle())?;
             desktop::init(app.handle())?;
+            licensing::tauri_glue::init(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -125,6 +127,11 @@ pub fn run() {
             desktop::update::cancel_update_download,
             desktop::update::install_update,
             desktop::update::restart_after_failed_update,
+            licensing::tauri_glue::get_license_status,
+            licensing::tauri_glue::get_device_name,
+            licensing::tauri_glue::activate_license,
+            licensing::tauri_glue::refresh_license,
+            licensing::tauri_glue::deactivate_license,
             library::commands::list_library,
             library::commands::get_disk_space,
             library::commands::get_library_usage,
