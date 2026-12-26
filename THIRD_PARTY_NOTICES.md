@@ -1,6 +1,6 @@
 # Third-party notices
 
-LuBoBao (录播宝) is licensed under the MIT License (see [LICENSE](LICENSE)). It includes or derives from the third-party works listed below.
+LuBoBao (录播宝) is licensed under the GNU General Public License, version 3 only (see [LICENSE](LICENSE)). It includes or derives from the third-party works listed below.
 
 ## StreamGet
 

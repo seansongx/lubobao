@@ -11,7 +11,7 @@ exclude = [".claude"]
 [workspace.package]
 version = "0.3.0"
 authors = ["Song"]
-license = "MIT"
+license = "GPL-3.0-only"
 repository = "https://github.com/seansongx/lubobao"
 edition = "2024"
 

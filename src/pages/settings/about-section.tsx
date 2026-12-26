@@ -139,9 +139,9 @@ export function AboutSection({ ctx }: { ctx: SettingsController | null }) {
             <ExternalLink aria-hidden />
           </Button>
         </FieldRow>
-        <FieldRow label="许可证" description="可自由使用、修改和分发，需保留版权声明">
+        <FieldRow label="许可证" description="可自由使用、修改和分发，分发时须以同一许可证提供源代码">
           <Button type="button" variant="link" onClick={() => void api.openUrl(LICENSE_URL)}>
-            MIT License
+            GPLv3
             <ExternalLink aria-hidden />
           </Button>
         </FieldRow>

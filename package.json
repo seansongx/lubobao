@@ -2,7 +2,7 @@
   "name": "lubobao",
   "private": true,
   "version": "0.3.0",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "start": "tauri dev",

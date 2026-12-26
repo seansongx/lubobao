@@ -107,6 +107,8 @@ npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
 ## 许可证
 
-录播宝以 [MIT 许可证](LICENSE) 发布。移植或参考的第三方代码及其许可证列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Copyright (C) 2026 Song。录播宝以 [GNU 通用公共许可证第 3 版（GPLv3）](LICENSE) 发布：可以自由使用、修改和分发；分发原版或修改版时，须以同一许可证提供源代码。本程序不提供任何担保。0.3.0 及更早的版本以 MIT 许可证发布。
+
+移植或参考的第三方代码及其许可证列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 录播宝的安装包不包含 FFmpeg：运行时从 npm 包 [`@seankit/ffmpeg`](https://www.npmjs.com/package/@seankit/ffmpeg) 下载校验过的 FFmpeg 构建，作为独立程序调用。这些构建以 GPL-3.0-or-later 发布，包内附有许可证和对应源代码的位置。Docker 镜像内置同一构建，位于 `/opt/ffmpeg/`，许可证文件在旁边。

@@ -25,8 +25,8 @@ FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57
 ARG TARGETARCH
 LABEL org.opencontainers.image.source="https://github.com/seansongx/lubobao" \
       org.opencontainers.image.title="录播宝命令行" \
-      org.opencontainers.image.description="录播宝：开播自动录，不用再蹲直播（无界面命令行版）。lubobao-cli 为 MIT 许可；内含的 FFmpeg（/opt/ffmpeg）为 GPL-3.0-or-later，许可证和源码位置见 /opt/ffmpeg/LICENSE、README.md" \
-      org.opencontainers.image.licenses="MIT AND GPL-3.0-or-later"
+      org.opencontainers.image.description="录播宝：开播自动录，不用再蹲直播（无界面命令行版）。lubobao-cli 为 GPL-3.0-only；内含的 FFmpeg（/opt/ffmpeg）为 GPL-3.0-or-later，许可证和源码位置见 /opt/ffmpeg/LICENSE、README.md" \
+      org.opencontainers.image.licenses="GPL-3.0-only AND GPL-3.0-or-later"
 COPY --from=ffmpeg /out/opt/ffmpeg /opt/ffmpeg
 COPY --from=ffmpeg --chown=65532:65532 /out/data /data
 COPY --from=ffmpeg --chown=65532:65532 /out/recordings /recordings
