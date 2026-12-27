@@ -155,7 +155,7 @@ async fn refresh_replaces_even_an_expired_license() {
     let manager = open_at(dir.path(), &server, NOW);
     manager.sync(NOW).await.unwrap();
     let status = manager.status(NOW);
-    assert_eq!(status.max_rooms, Some(10));
+    assert_eq!(status.room_limit, Some(10));
     assert_eq!(status.updates_until, Some(1_830_000_000));
     assert_eq!(server.actions(), ["refresh"]);
     assert_eq!(stored(dir.path()), Some(fixture("entitled")));

@@ -9,7 +9,7 @@ import type { TaskId } from "@/lib/api";
 import type { PageId } from "@/pages/pages";
 import type { StatusGroup } from "@/pages/rooms/rooms-view";
 
-export type SettingsGroupId = "record" | "check" | "network" | "accounts" | "script" | "notify" | "components" | "about";
+export type SettingsGroupId = "record" | "check" | "network" | "accounts" | "script" | "notify" | "components" | "license" | "about";
 
 export interface NavigateOptions {
   /** 跳到直播间并选中该任务。 */

@@ -160,7 +160,7 @@ export interface ErrorView {
 
 export interface ErrorFixTarget {
   label: string;
-  group: "accounts" | "network" | "components" | "record";
+  group: "accounts" | "network" | "components" | "record" | "license";
 }
 
 /** 针对可由设置解决的错误，返回快捷跳转目标。 */
@@ -173,6 +173,8 @@ export function fixActionForError(kind?: CommandErrorKind | string): ErrorFixTar
       return { label: "检查网络与代理", group: "network" };
     case "preparing":
       return { label: "查看组件状态", group: "components" };
+    case "room_limit":
+      return { label: "输入激活码", group: "license" };
     default:
       return null;
   }
@@ -190,6 +192,7 @@ const errorAdvice: Record<CommandErrorKind, { title: string; advice: string }> =
   preparing: { title: "正在准备组件", advice: "录播宝正在下载这个平台需要的组件（YouTube 需要 yt-dlp 和 Deno），下载完成后再试。" },
   not_found: { title: "任务不存在", advice: "任务可能已被删除，刷新后重试。" },
   recording_active: { title: "正在录制", advice: "先停止录制，再进行这个操作。" },
+  room_limit: { title: "超出自动录制数量", advice: "可以改为仅通知，或先暂停其他直播间。激活后不限数量。" },
   not_implemented: { title: "功能尚未接入", advice: "这个操作将在录制引擎接入后可用。" },
   storage: { title: "保存失败", advice: "无法写入本地数据库，检查磁盘空间后重试。" },
 };

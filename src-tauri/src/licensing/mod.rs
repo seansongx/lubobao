@@ -10,6 +10,7 @@
 
 mod client;
 mod device;
+pub mod rooms;
 pub mod tauri_glue;
 mod token;
 
@@ -45,6 +46,8 @@ const REVOKING_CODES: &[&str] = &[
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 86400;
+/// 免费版最多自动录制几个直播间。
+const FREE_ROOMS: u32 = 3;
 /// 续期或申请试用没成功时，过多久再试。
 const RETRY_AFTER: i64 = HOUR;
 
@@ -88,7 +91,8 @@ pub struct LicenseStatus {
     pub expires_at: Option<i64>,
     /// 更新有效期（Unix 秒），没有表示不限。
     pub updates_until: Option<i64>,
-    pub max_rooms: Option<u32>,
+    /// 最多自动录制几个直播间，没有表示不限。
+    pub room_limit: Option<u32>,
     pub code_tail: Option<String>,
     pub devices: Option<u32>,
     pub max_devices: Option<u32>,
@@ -284,7 +288,11 @@ impl LicenseManager {
             free_reason,
             expires_at: payload.map(|payload| payload.exp),
             updates_until: payload.and_then(|payload| payload.updates_until),
-            max_rooms: payload.and_then(|payload| payload.max_rooms),
+            room_limit: match plan {
+                Plan::NotConfigured | Plan::Trial => None,
+                Plan::Licensed => payload.and_then(|payload| payload.max_rooms),
+                Plan::Free => Some(FREE_ROOMS),
+            },
             code_tail: payload.and_then(|payload| payload.tail.clone()),
             devices: state.devices,
             max_devices: payload.and_then(|payload| payload.max_devices),

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { CheckCircle2, CircleAlert, Loader2, Plus, XCircle } from "lucide-react";
+import { CheckCircle2, CircleAlert, ExternalLink, Loader2, Plus, XCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +23,8 @@ import {
 } from "@/lib/api";
 import type { Navigate } from "@/components/navigation";
 import { AnchorAvatar, PlatformTag } from "@/pages/rooms/anchor";
-import { describeError, fixActionForError, qualityLabels, type ErrorView } from "@/pages/rooms/format";
+import { buyLicense } from "@/lib/license";
+import { describeError, fixActionForError, qualityLabels, type ErrorFixTarget, type ErrorView } from "@/pages/rooms/format";
 import { Notice } from "@/pages/rooms/notice";
 import { statusText } from "@/pages/rooms/task-status";
 import { RecordOptions } from "@/pages/rooms/task-form-fields";
@@ -407,7 +408,7 @@ function PhaseView({
 }: {
   phase: Phase;
   onShowTask: (id: TaskId) => void;
-  onOpenSettings?: (group: "accounts" | "network" | "components" | "record") => void;
+  onOpenSettings?: (group: ErrorFixTarget["group"]) => void;
 }) {
   switch (phase.step) {
     case "input":
@@ -500,9 +501,17 @@ function PhaseView({
           title={phase.error.title}
           actions={
             fix && onOpenSettings ? (
-              <Button type="button" variant="outline" size="xs" onClick={() => onOpenSettings(fix.group)}>
-                {fix.label}
-              </Button>
+              <>
+                <Button type="button" variant="outline" size="xs" onClick={() => onOpenSettings(fix.group)}>
+                  {fix.label}
+                </Button>
+                {fix.group === "license" && (
+                  <Button type="button" variant="outline" size="xs" onClick={buyLicense}>
+                    购买
+                    <ExternalLink aria-hidden />
+                  </Button>
+                )}
+              </>
             ) : undefined
           }
         >

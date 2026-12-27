@@ -149,6 +149,8 @@ export type CommandErrorKind =
   | "not_found"
   | "invalid_input"
   | "recording_active"
+  /** 自动录制的直播间数量超出上限。 */
+  | "room_limit"
   | "not_implemented"
   | "storage";
 
@@ -383,6 +385,40 @@ export interface UpdateProgress {
   fallback: boolean;
 }
 
+// ---- 授权（src-tauri/src/licensing） ----
+
+export const BUY_URL = "https://xiaofany.com/buy/lubobao";
+
+/** notConfigured：这个构建没有内置公钥，不做任何限制。 */
+export type LicensePlan = "notConfigured" | "licensed" | "trial" | "free";
+export type FreeReason = "undetermined" | "noLicense" | "expired" | "clockChanged" | "unknownKey";
+
+/** 时间都是 Unix 秒。 */
+export interface LicenseStatus {
+  plan: LicensePlan;
+  freeReason: FreeReason | null;
+  expiresAt: number | null;
+  /** 更新有效期，null 表示不限。 */
+  updatesUntil: number | null;
+  /** 最多自动录制几个直播间，null 表示不限。 */
+  roomLimit: number | null;
+  codeTail: string | null;
+  devices: number | null;
+  maxDevices: number | null;
+}
+
+/** 授权命令失败时 Promise 以此对象 reject。 */
+export interface LicenseError {
+  code: string;
+  message: string;
+}
+
+/** 因超出数量而暂停的直播间，以及录完这场后要暂停的。 */
+export interface RoomLimitState {
+  paused: TaskId[];
+  pending: TaskId[];
+}
+
 // ---- 录像库（src-tauri/src/library） ----
 
 export type LibraryErrorKind =
@@ -484,6 +520,8 @@ export interface ImportBackupResult {
   tasksAdded: number;
   tasksSkipped: number;
   tasksFailed: string[];
+  /** 超出自动录制数量、改成「仅通知」添加的个数。 */
+  tasksLimited: number;
 }
 
 export type YoutubeToolsStatus =
@@ -601,6 +639,19 @@ export interface Backend {
   restartAfterFailedUpdate(): Promise<void>;
   onUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<UnlistenFn>;
 
+  getLicenseStatus(): Promise<LicenseStatus>;
+  getRoomLimit(): Promise<RoomLimitState>;
+  /** 系统里的设备名，激活时默认填它。 */
+  getDeviceName(): Promise<string>;
+  /** 以下三个失败时以 LicenseError reject。 */
+  activateLicense(code: string, deviceName: string): Promise<LicenseStatus>;
+  refreshLicense(): Promise<LicenseStatus>;
+  deactivateLicense(): Promise<LicenseStatus>;
+  onLicenseChanged(handler: (status: LicenseStatus) => void): Promise<UnlistenFn>;
+  onRoomLimitChanged(handler: (state: RoomLimitState) => void): Promise<UnlistenFn>;
+  /** 托盘「全部恢复监控」超出数量，载荷为说明文字。 */
+  onRoomLimitPrompt(handler: (message: string) => void): Promise<UnlistenFn>;
+
   /** 应用版本号（tauri.conf.json 的 version）。 */
   getAppVersion(): Promise<string>;
   /** 弹出系统目录选择框，取消时返回 null。 */
@@ -684,6 +735,16 @@ const tauriBackend: Backend = {
   restartAfterFailedUpdate: () => invoke("restart_after_failed_update"),
   onUpdateProgress: (handler) => on("update-progress", handler),
 
+  getLicenseStatus: () => invoke("get_license_status"),
+  getRoomLimit: () => invoke("get_room_limit"),
+  getDeviceName: () => invoke("get_device_name"),
+  activateLicense: (code, deviceName) => invoke("activate_license", { code, deviceName }),
+  refreshLicense: () => invoke("refresh_license"),
+  deactivateLicense: () => invoke("deactivate_license"),
+  onLicenseChanged: (handler) => on("license-changed", handler),
+  onRoomLimitChanged: (handler) => on("room-limit-changed", handler),
+  onRoomLimitPrompt: (handler) => on("room-limit-prompt", handler),
+
   getAppVersion: () => getVersion(),
   async pickDirectory(options) {
     const picked = await openDialog({ directory: true, multiple: false, ...options });
@@ -734,6 +795,7 @@ function withRealDesktopShell(mock: Backend): Backend {
     onClosePrompt: tauriBackend.onClosePrompt,
     confirmPauseAll: tauriBackend.confirmPauseAll,
     onPauseAllPrompt: tauriBackend.onPauseAllPrompt,
+    onRoomLimitPrompt: tauriBackend.onRoomLimitPrompt,
   };
 }
 

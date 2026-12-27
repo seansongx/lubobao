@@ -81,6 +81,7 @@ import type {
   LibraryListing,
   DiskSpace,
   UsageSnapshot,
+  LicenseStatus,
   LiveState,
   Monitoring,
   PauseAllPrompt,
@@ -88,6 +89,7 @@ import type {
   QuitState,
   RecordState,
   ResolvedRoom,
+  RoomLimitState,
   SchedulerStatus,
   Settings,
   TaskId,
@@ -1463,6 +1465,39 @@ function isActive(record: RecordState) {
   return record.state === "recording" || record.state === "finishing";
 }
 
+/** 示例授权状态，与 src/dev/overrides.ts 的 licenseNames 对应。 */
+function mockLicense(name: string | null, now: number): LicenseStatus {
+  const day = 86_400;
+  const seconds = Math.floor(now / 1000);
+  const base: LicenseStatus = {
+    plan: "notConfigured",
+    freeReason: null,
+    expiresAt: null,
+    updatesUntil: null,
+    roomLimit: null,
+    codeTail: null,
+    devices: null,
+    maxDevices: null,
+  };
+  const activated = { codeTail: "S4EY5", devices: 1, maxDevices: 3, updatesUntil: seconds + 300 * day };
+  switch (name) {
+    case "licensed":
+      return { ...base, ...activated, plan: "licensed", expiresAt: seconds + 30 * day };
+    case "free":
+      return { ...base, plan: "free", freeReason: "noLicense", roomLimit: 3 };
+    case "offline":
+      return { ...base, plan: "free", freeReason: "undetermined", roomLimit: 3 };
+    case "expired":
+      return { ...base, ...activated, plan: "free", freeReason: "expired", expiresAt: seconds - day, roomLimit: 3 };
+    case "clock":
+      return { ...base, ...activated, plan: "free", freeReason: "clockChanged", expiresAt: seconds + 9 * day, roomLimit: 3 };
+    case "none":
+      return base;
+    default:
+      return { ...base, plan: "trial", expiresAt: seconds + 14 * day };
+  }
+}
+
 export function createMockBackend(): Backend {
   const now = Date.now();
   const tasksMode = new URLSearchParams(window.location.search).get("tasks");
@@ -1502,6 +1537,46 @@ export function createMockBackend(): Backend {
     nextCheckAt += MOCK_INTERVAL_MS;
     schedulerChannel.emit(schedulerStatus());
   }, 1000);
+
+  // 假授权：?license= 选择状态（调试面板可切换）。只有免费版等有上限的状态会拦截操作。
+  let license: LicenseStatus = mockLicense(new URLSearchParams(window.location.search).get("license"), now);
+  const licenseChannel = new Channel<LicenseStatus>();
+  const roomLimitChannel = new Channel<RoomLimitState>();
+  let roomLimit: RoomLimitState = { paused: [], pending: [] };
+  const recordsAutomatically = (task: TaskSnapshot) => task.monitoring === "enabled" && !task.notifyOnly;
+  function setLicense(next: LicenseStatus) {
+    license = next;
+    licenseChannel.emit(next);
+    applyRoomLimit();
+  }
+  /** 与 Rust 的 licensing/rooms.rs 一致：超额的暂停，正在录的等录完；放开后恢复。 */
+  function applyRoomLimit() {
+    const max = license.roomLimit ?? Infinity;
+    const setMonitoringState = (id: TaskId, monitoring: Monitoring) => patchTask(id, { monitoring, live: { state: "unknown" } });
+    if (license.plan !== "free") {
+      for (const id of roomLimit.paused) setMonitoringState(id, "enabled");
+      roomLimit = { paused: [], pending: [] };
+    } else if (license.freeReason !== "undetermined") {
+      const ranked = tasks.filter(recordsAutomatically).sort((a, b) => Number(isActive(b.record)) - Number(isActive(a.record)) || a.id - b.id);
+      const excess = ranked.slice(max);
+      const idle = excess.filter((task) => !isActive(task.record)).map((task) => task.id);
+      for (const id of idle) setMonitoringState(id, "paused");
+      roomLimit = {
+        paused: [...roomLimit.paused, ...idle],
+        pending: excess.filter((task) => isActive(task.record)).map((task) => task.id),
+      };
+    }
+    roomLimitChannel.emit(roomLimit);
+  }
+  /** 超出上限时返回说明文字。 */
+  function overRoomLimit(wanted: number): string | null {
+    if (license.roomLimit === null || wanted === 0) return null;
+    const used = tasks.filter((task) => recordsAutomatically(task) && !roomLimit.pending.includes(task.id)).length;
+    const left = Math.max(0, license.roomLimit - used);
+    if (wanted <= left) return null;
+    const state = left === 0 ? "现在已满" : `还能开 ${left} 个，这次要开 ${wanted} 个`;
+    return `${license.plan === "free" ? "免费版" : "当前授权"}最多自动录制 ${license.roomLimit} 个直播间，${state}`;
+  }
 
   // 假退出：有录制时先确认；确认后收尾 3 秒，浏览器里无法退出，回到 idle。
   let quit: QuitState = { phase: "idle", recording: 0, purpose: "quit" };
@@ -1808,6 +1883,8 @@ export function createMockBackend(): Backend {
     },
 
     async addTask(input: AddTaskInput): Promise<TaskMutation> {
+      const over = overRoomLimit((input.notifyOnly ?? settings.only_notify_no_record) ? 0 : 1);
+      if (over) return reject("room_limit", over);
       await delay(700);
       const candidate = resolveMock(input.url, tasks);
       if ("kind" in candidate) return reject(candidate.kind, candidate.message);
@@ -1843,6 +1920,8 @@ export function createMockBackend(): Backend {
     async updateTask(input) {
       const task = tasks.find((item) => item.id === input.id);
       if (!task) return reject("not_found", `任务 ${input.id} 不存在`);
+      const over = overRoomLimit(input.notifyOnly === false && task.notifyOnly && task.monitoring === "enabled" ? 1 : 0);
+      if (over) return reject("room_limit", over);
       const patch: Partial<TaskSnapshot> = {};
       if (input.url !== undefined && (extractLink(input.url) ?? input.url.trim()) !== task.url) {
         // 与 Rust 一致：正在录制时不能改链接。
@@ -1890,6 +1969,14 @@ export function createMockBackend(): Backend {
 
     async setMonitoring(ids, enabled) {
       const monitoring: Monitoring = enabled ? "enabled" : "paused";
+      if (enabled) {
+        const over = overRoomLimit(
+          tasks.filter((task) => ids.includes(task.id) && task.monitoring === "paused" && !task.notifyOnly).length,
+        );
+        if (over) return reject("room_limit", over);
+        roomLimit = { ...roomLimit, paused: roomLimit.paused.filter((id) => !ids.includes(id)) };
+        roomLimitChannel.emit(roomLimit);
+      }
       const result: TaskSnapshot[] = [];
       for (const task of tasks.filter((item) => ids.includes(item.id))) {
         if (task.monitoring === monitoring) {
@@ -1981,6 +2068,29 @@ export function createMockBackend(): Backend {
       schedulerChannel.emit(schedulerStatus());
       return result;
     },
+
+    getLicenseStatus: () => Promise.resolve(license),
+    getRoomLimit: () => Promise.resolve(roomLimit),
+    getDeviceName: () => Promise.resolve("书房的电脑"),
+    // 演示：输入错误码（例如 device_limit）得到对应的失败，其他内容都能激活。
+    async activateLicense(code) {
+      await delay(700);
+      if (/^[a-z]+(_[a-z]+)*$/.test(code)) return Promise.reject({ code, message: `演示错误：${code}` });
+      setLicense(mockLicense("licensed", Date.now()));
+      return license;
+    },
+    async refreshLicense() {
+      await delay(500);
+      return license;
+    },
+    async deactivateLicense() {
+      await delay(500);
+      setLicense(mockLicense("free", Date.now()));
+      return license;
+    },
+    onLicenseChanged: (handler) => licenseChannel.subscribe(handler),
+    onRoomLimitChanged: (handler) => roomLimitChannel.subscribe(handler),
+    onRoomLimitPrompt: () => Promise.resolve(() => undefined),
 
     getSettings: () => Promise.resolve(settings),
     getSettingDefaults: () => Promise.resolve({ ...defaultSettings }),
@@ -2273,7 +2383,7 @@ export function createMockBackend(): Backend {
           else tasksAdded += 1;
         }
       }
-      return { settingsUpdated, tasksAdded, tasksSkipped, tasksFailed: [] };
+      return { settingsUpdated, tasksAdded, tasksSkipped, tasksFailed: [], tasksLimited: 0 };
     },
     async getYoutubeToolsStatus() {
       return {
@@ -2303,6 +2413,12 @@ export function createMockBackend(): Backend {
     },
     async batchUpdateTasks(ids, options) {
       await delay(120);
+      if (options.notifyOnly === false) {
+        const over = overRoomLimit(
+          tasks.filter((task) => ids.includes(task.id) && task.monitoring === "enabled" && task.notifyOnly).length,
+        );
+        if (over) return reject("room_limit", over);
+      }
       const updated: TaskSnapshot[] = [];
       for (const task of tasks) {
         if (!ids.includes(task.id)) continue;
@@ -2314,6 +2430,8 @@ export function createMockBackend(): Backend {
       return updated;
     },
   };
+
+  if (license.plan === "free") applyRoomLimit();
 
   (window as unknown as { __lubobaoMock: unknown }).__lubobaoMock = {
     setFfmpeg: (name: string) => {

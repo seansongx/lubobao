@@ -4,14 +4,18 @@
 //! 这把锁，所以一律放到阻塞线程里执行，主线程（窗口重绘、托盘菜单）不跟着等。
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Map, Value};
-use tauri::State;
+use tauri::{Manager as _, State};
 
 use super::{
     ActivityPage, ActivityQuery, AddTaskInput, CommandError, CommandResult, ErrorKind, TaskId,
     TaskManager, TaskMutation, TaskSnapshot, UpdateTaskInput,
 };
+
+use crate::licensing::rooms::{Limit, RoomGate};
+use crate::licensing::tauri_glue::limit;
 
 type Manager<'a> = State<'a, Arc<TaskManager>>;
 
@@ -32,22 +36,53 @@ where
         })
 }
 
+/// 会让自动录制的直播间变多的操作：经过 [`RoomGate`]，超出上限时拒绝。
+async fn gated<T, F>(app: &tauri::AppHandle, manager: &Arc<TaskManager>, job: F) -> CommandResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&RoomGate, &TaskManager, Limit) -> CommandResult<T> + Send + 'static,
+{
+    let app = app.clone();
+    blocking(manager, move |tasks| {
+        job(&app.state::<Arc<RoomGate>>(), tasks, limit(&app))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn list_tasks(manager: Manager<'_>) -> CommandResult<Vec<TaskSnapshot>> {
     blocking(&manager, |tasks| Ok(tasks.list())).await
 }
 
 #[tauri::command]
-pub async fn add_task(manager: Manager<'_>, input: AddTaskInput) -> CommandResult<TaskMutation> {
-    manager.add_task(input).await
+pub async fn add_task(
+    app: tauri::AppHandle,
+    manager: Manager<'_>,
+    input: AddTaskInput,
+) -> CommandResult<TaskMutation> {
+    let precheck = input.clone();
+    gated(&app, &manager, move |gate, tasks, limit| {
+        gate.precheck_add(tasks, limit, &precheck)
+    })
+    .await?;
+    let info = manager.resolve_added(&input).await?;
+    gated(&app, &manager, move |gate, tasks, limit| {
+        gate.add(tasks, limit, input, &info)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn update_task(
+    app: tauri::AppHandle,
     manager: Manager<'_>,
     input: UpdateTaskInput,
 ) -> CommandResult<TaskMutation> {
-    manager.update_task(input).await
+    let info = manager.resolve_updated(&input).await?;
+    gated(&app, &manager, move |gate, tasks, limit| {
+        gate.update(tasks, limit, input, info.as_ref())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -57,11 +92,18 @@ pub async fn delete_tasks(manager: Manager<'_>, ids: Vec<TaskId>) -> CommandResu
 
 #[tauri::command]
 pub async fn set_monitoring(
+    app: tauri::AppHandle,
     manager: Manager<'_>,
     ids: Vec<TaskId>,
     enabled: bool,
 ) -> CommandResult<Vec<TaskSnapshot>> {
-    blocking(&manager, move |tasks| tasks.set_monitoring(&ids, enabled)).await
+    if !enabled {
+        return blocking(&manager, move |tasks| tasks.set_monitoring(&ids, false)).await;
+    }
+    gated(&app, &manager, move |gate, tasks, limit| {
+        gate.resume(tasks, limit, &ids)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -90,13 +132,14 @@ pub async fn check_tasks_now(
 
 #[tauri::command]
 pub async fn batch_update_tasks(
+    app: tauri::AppHandle,
     manager: Manager<'_>,
     ids: Vec<TaskId>,
     quality: Option<lubobao_core::platforms::Quality>,
     notify_only: Option<bool>,
 ) -> CommandResult<Vec<TaskSnapshot>> {
-    blocking(&manager, move |tasks| {
-        tasks.batch_update_options(&ids, quality, notify_only)
+    gated(&app, &manager, move |gate, tasks, limit| {
+        gate.batch_update(tasks, limit, &ids, quality, notify_only)
     })
     .await
 }
@@ -171,16 +214,44 @@ pub async fn export_backup(
     .await
 }
 
+/// 导入备份的结果，另有因超出数量而改成「仅通知」的个数。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    #[serde(flatten)]
+    result: super::ImportBackupResult,
+    tasks_limited: usize,
+}
+
 #[tauri::command]
 pub async fn import_backup(
+    app: tauri::AppHandle,
     manager: Manager<'_>,
     payload: super::BackupPayload,
     import_settings: bool,
     import_tasks: bool,
-) -> CommandResult<super::ImportBackupResult> {
-    manager
-        .import_backup(payload, import_settings, import_tasks)
-        .await
+) -> CommandResult<ImportResult> {
+    let limited = Arc::new(AtomicUsize::new(0));
+    let result = manager
+        .import_backup_with(payload, import_settings, import_tasks, |input| {
+            let (app, manager, limited) = (app.clone(), Arc::clone(&manager), Arc::clone(&limited));
+            async move {
+                let info = manager.resolve_added(&input).await?;
+                let (added, over) = gated(&app, &manager, move |gate, tasks, limit| {
+                    gate.add_or_notify(tasks, limit, input, &info)
+                })
+                .await?;
+                if over {
+                    limited.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(added)
+            }
+        })
+        .await?;
+    Ok(ImportResult {
+        result,
+        tasks_limited: limited.load(Ordering::SeqCst),
+    })
 }
 
 #[tauri::command]

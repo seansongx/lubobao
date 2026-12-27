@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AppSidebar } from "@/components/app-sidebar";
 import { useAppShortcuts } from "@/components/app-shortcuts";
@@ -10,6 +10,8 @@ import { StatusBar } from "@/components/status-bar";
 import { UpdateDialog } from "@/components/update-dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { api } from "@/lib/api";
+import { registerOpenLicense, toastRoomLimit } from "@/lib/license";
 import { useTaskList } from "@/lib/use-backend";
 import { ActivityPage } from "@/pages/activity/activity-page";
 import { LibraryPage } from "@/pages/library/library-page";
@@ -59,6 +61,15 @@ export default function App() {
   }, []);
 
   useAppShortcuts(navigate, current);
+
+  // 超出数量的提示（包括托盘「全部恢复监控」）里的「输入激活码」跳到授权页。
+  useEffect(() => {
+    registerOpenLicense(() => navigate("settings", { settingsGroup: "license" }));
+    const unlisten = api.onRoomLimitPrompt(toastRoomLimit);
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [navigate]);
 
   const recordingCount = useMemo(
     () => (taskList.tasks ?? []).filter((task) => isRecordingActive(task.record)).length,

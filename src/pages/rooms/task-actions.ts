@@ -4,10 +4,15 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 
 import { api, isMockBackend, type Quality, type TaskId, type TaskSnapshot } from "@/lib/api";
+import { toastRoomLimit } from "@/lib/license";
 import { describeError, isRecordingActive, qualityLabels } from "@/pages/rooms/format";
 
 function reportError(action: string, error: unknown) {
   const view = describeError(error);
+  if (view.kind === "room_limit") {
+    toastRoomLimit(view.message);
+    return;
+  }
   toast.error(`${action}失败：${view.title}`, { description: view.message || view.advice });
 }
 

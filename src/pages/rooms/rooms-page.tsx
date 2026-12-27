@@ -583,6 +583,7 @@ export function RoomsPage({ taskList, view, onViewChange, focusTask, onNavigate 
           task={editingTask}
           open={editing.open}
           onOpenChange={(open) => setEditing((current) => ({ ...current, open }))}
+          onNavigate={onNavigate}
         />
       )}
       <DeleteTasksDialog

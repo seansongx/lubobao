@@ -81,6 +81,7 @@ export function AboutSection({ ctx }: { ctx: SettingsController | null }) {
       const summary = [
         result.settingsUpdated > 0 && `恢复 ${result.settingsUpdated} 项设置`,
         result.tasksAdded > 0 && `新增 ${result.tasksAdded} 个直播间`,
+        result.tasksLimited > 0 && `其中 ${result.tasksLimited} 个超出数量，改为仅通知`,
         result.tasksSkipped > 0 && `跳过 ${result.tasksSkipped} 个重复项`,
         result.tasksFailed.length > 0 && `${result.tasksFailed.length} 个解析失败`,
       ]

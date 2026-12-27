@@ -128,6 +128,7 @@ pub fn run() {
             desktop::update::install_update,
             desktop::update::restart_after_failed_update,
             licensing::tauri_glue::get_license_status,
+            licensing::tauri_glue::get_room_limit,
             licensing::tauri_glue::get_device_name,
             licensing::tauri_glue::activate_license,
             licensing::tauri_glue::refresh_license,

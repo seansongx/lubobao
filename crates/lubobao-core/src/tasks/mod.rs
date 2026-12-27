@@ -141,6 +141,8 @@ pub enum ErrorKind {
     InvalidInput,
     /// 任务正在录制，不能执行该操作。
     RecordingActive,
+    /// 自动录制的直播间数量超出上限。只有桌面端会限制数量。
+    RoomLimit,
     /// 功能尚未接入。
     NotImplemented,
     Storage,
@@ -464,9 +466,14 @@ impl TaskManager {
             .unwrap_or_default()
     }
 
-    pub async fn add_task(&self, input: AddTaskInput) -> CommandResult<TaskMutation> {
+    /// 解析要添加的链接，结果交给 [`Self::add_resolved`]。
+    pub async fn resolve_added(&self, input: &AddTaskInput) -> CommandResult<LiveInfo> {
         let quality = input.quality.unwrap_or_else(|| self.default_quality());
-        let info = Self::resolve(&input.url, quality, &self.settings()).await?;
+        Self::resolve(&input.url, quality, &self.settings()).await
+    }
+
+    pub async fn add_task(&self, input: AddTaskInput) -> CommandResult<TaskMutation> {
+        let info = self.resolve_added(&input).await?;
         self.add_resolved(input, &info)
     }
 
@@ -556,19 +563,29 @@ impl TaskManager {
     }
 
     pub async fn update_task(&self, input: UpdateTaskInput) -> CommandResult<TaskMutation> {
+        let info = self.resolve_updated(&input).await?;
+        self.update_resolved(input, info.as_ref())
+    }
+
+    /// 链接有变化时解析新链接，结果交给 [`Self::update_resolved`]。
+    pub async fn resolve_updated(
+        &self,
+        input: &UpdateTaskInput,
+    ) -> CommandResult<Option<LiveInfo>> {
         let current = self.get(input.id).ok_or_else(|| not_found(input.id))?;
         let new_url =
             input.url.as_deref().map(input_link).filter(|url| {
                 dedup::normalize_url(url) != dedup::normalize_url(&current.config.url)
             });
-        let info = match new_url {
+        match new_url {
             Some(url) => {
                 let quality = input.quality.unwrap_or(current.config.quality);
-                Some(Self::resolve(url, quality, &self.settings()).await?)
+                Self::resolve(url, quality, &self.settings())
+                    .await
+                    .map(Some)
             }
-            None => None,
-        };
-        self.update_resolved(input, info.as_ref())
+            None => Ok(None),
+        }
     }
 
     /// `info` 为新链接的解析结果；链接未变时为 `None`。
@@ -716,6 +733,42 @@ impl TaskManager {
         ids: &[TaskId],
         enabled: bool,
     ) -> CommandResult<Vec<TaskSnapshot>> {
+        self.change_monitoring(ids, enabled, None, |_| true)?;
+        let inner = self.lock();
+        Ok(ids
+            .iter()
+            .filter_map(|id| inner.tasks.get(id).map(Task::snapshot))
+            .collect())
+    }
+
+    /// 重新启用监控，动态里写明原因（不是用户点的）。返回实际启用的任务。
+    pub fn resume_because(&self, ids: &[TaskId], reason: &str) -> CommandResult<Vec<TaskId>> {
+        self.change_monitoring(ids, true, Some(reason), |_| true)
+    }
+
+    /// 暂停监控，但不打断录制：正在录制、已开播将要录制和正在检测的跳过。判断和修改在同一把
+    /// 锁内，录制只会在写入「已开播」之后开始，所以不会停掉刚开始的录制。返回实际暂停的任务。
+    pub fn pause_unless_live(&self, ids: &[TaskId], reason: &str) -> CommandResult<Vec<TaskId>> {
+        self.change_monitoring(ids, false, Some(reason), |task| {
+            let may_record = !task.config.notify_only
+                && !task.held
+                && !matches!(task.record, RecordState::Failed { .. });
+            let live = matches!(
+                task.live,
+                LiveState::Live { .. } | LiveState::Checking { .. }
+            );
+            !task.record.is_active() && !(may_record && live)
+        })
+    }
+
+    /// 只处理状态不同且满足 `filter` 的任务，返回它们的 id。
+    fn change_monitoring(
+        &self,
+        ids: &[TaskId],
+        enabled: bool,
+        reason: Option<&str>,
+        filter: impl Fn(&Task) -> bool,
+    ) -> CommandResult<Vec<TaskId>> {
         let monitoring = if enabled {
             Monitoring::Enabled
         } else {
@@ -726,7 +779,7 @@ impl TaskManager {
         let changed: Vec<Task> = ids
             .iter()
             .filter_map(|id| inner.tasks.get(id))
-            .filter(|task| task.monitoring != monitoring)
+            .filter(|task| task.monitoring != monitoring && filter(task))
             .cloned()
             .collect();
         let clears_failure =
@@ -743,7 +796,11 @@ impl TaskManager {
                 } else {
                     "暂停监控"
                 };
-                entries.push(db.insert_activity(&user_action(task, message, None))?);
+                let message = match reason {
+                    Some(reason) => format!("{message}：{reason}"),
+                    None => message.to_string(),
+                };
+                entries.push(db.insert_activity(&user_action(task, &message, None))?);
             }
             Ok(entries)
         })?;
@@ -767,10 +824,6 @@ impl TaskManager {
             inner.last_known_live.remove(&task.id);
             inner.failing.remove(&task.id);
         }
-        let snapshots = ids
-            .iter()
-            .filter_map(|id| inner.tasks.get(id).map(Task::snapshot))
-            .collect();
         drop(guard);
         self.emit_all(events);
         if let Some(hook) = self.scheduler() {
@@ -781,7 +834,7 @@ impl TaskManager {
             }
             hook.wake();
         }
-        Ok(snapshots)
+        Ok(changed.iter().map(|task| task.id).collect())
     }
 
     // ---- 调度与录制引擎回写 ----
@@ -1112,6 +1165,24 @@ impl TaskManager {
         import_settings: bool,
         import_tasks: bool,
     ) -> CommandResult<ImportBackupResult> {
+        self.import_backup_with(payload, import_settings, import_tasks, |input| {
+            self.add_task(input)
+        })
+        .await
+    }
+
+    /// 与 [`Self::import_backup`] 相同，由 `add` 逐个添加直播间。
+    pub async fn import_backup_with<F, Fut>(
+        &self,
+        payload: BackupPayload,
+        import_settings: bool,
+        import_tasks: bool,
+        add: F,
+    ) -> CommandResult<ImportBackupResult>
+    where
+        F: Fn(AddTaskInput) -> Fut,
+        Fut: Future<Output = CommandResult<TaskMutation>>,
+    {
         let mut settings_updated = 0usize;
         if import_settings && !payload.settings.is_empty() {
             let mut valid = Map::new();
@@ -1149,7 +1220,7 @@ impl TaskManager {
                     note: (!item.note.trim().is_empty()).then_some(item.note),
                     force: false,
                 };
-                match self.add_task(input).await {
+                match add(input).await {
                     Ok(TaskMutation::Added { .. }) => tasks_added += 1,
                     Ok(TaskMutation::Duplicate { .. }) => tasks_skipped += 1,
                     Ok(TaskMutation::Updated { .. }) => tasks_added += 1,

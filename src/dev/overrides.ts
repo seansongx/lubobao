@@ -6,6 +6,7 @@
 //   ?theme=light|dark                明暗（仅桌面端，用 Tauri 窗口主题让 prefers-color-scheme 跟着变）
 //   ?mock=1                          桌面端改用 mock-api.ts 的示例数据（api.ts 读取）
 //   ?tasks=empty|fail                示例数据的直播间列表：空列表、前两次读取失败（mock-api.ts 读取）
+//   ?license=free|licensed|…         示例数据的授权状态（mock-api.ts 读取）
 // mock-api.ts 的其他参数（?ffmpeg= 等）照旧可用，「全部恢复默认」会一并清掉。
 
 import { isTauri } from "@tauri-apps/api/core";
@@ -14,6 +15,17 @@ import type { Platform, WindowMaterial } from "@/lib/platform";
 
 export type Theme = "light" | "dark";
 export type TasksScenario = "empty" | "fail";
+export type LicenseScenario = "licensed" | "free" | "offline" | "expired" | "clock" | "none";
+
+/** 示例授权状态（mock-api.ts 的 mockLicense），不选时是试用中。 */
+export const licenseNames: Record<LicenseScenario, string> = {
+  licensed: "已激活",
+  free: "免费版",
+  offline: "未联网",
+  expired: "已过期",
+  clock: "时间变动",
+  none: "未启用",
+};
 
 export interface DevOverrides {
   platform: Platform | null;
@@ -21,6 +33,7 @@ export interface DevOverrides {
   theme: Theme | null;
   mock: boolean;
   tasks: TasksScenario | null;
+  license: LicenseScenario | null;
 }
 
 function pick<T extends string>(value: string | null, allowed: readonly T[]): T | null {
@@ -36,6 +49,7 @@ export function readOverrides(): DevOverrides {
     // 浏览器里本来就是示例数据，参数无意义。
     mock: isTauri() && params.get("mock") === "1",
     tasks: pick(params.get("tasks"), ["empty", "fail"] as const),
+    license: pick(params.get("license"), Object.keys(licenseNames) as LicenseScenario[]),
   };
 }
 
@@ -79,6 +93,7 @@ export function overrideLabels(overrides: DevOverrides): string[] {
   if (overrides.theme) labels.push(overrides.theme === "dark" ? "深色" : "浅色");
   if (overrides.mock) labels.push("示例数据");
   if (overrides.tasks) labels.push(overrides.tasks === "empty" ? "空列表" : "加载失败");
+  if (overrides.license) labels.push(`授权 ${licenseNames[overrides.license]}`);
   return labels;
 }
 

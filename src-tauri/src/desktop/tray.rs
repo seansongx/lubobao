@@ -14,7 +14,9 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::quit::{self, QuitPhase, QuitSnapshot};
 use crate::library;
-use crate::tasks::{Monitoring, TaskId, TaskManager};
+use crate::licensing::rooms::RoomGate;
+use crate::licensing::tauri_glue::{ROOM_LIMIT_PROMPT_EVENT, limit};
+use crate::tasks::{ErrorKind, Monitoring, TaskId, TaskManager};
 
 const TRAY_ID: &str = "main";
 const MENU_STATUS: &str = "status";
@@ -381,18 +383,23 @@ fn pause_all(app: &tauri::AppHandle) {
 
 /// 阻塞线程上调用。
 fn resume_all(app: &tauri::AppHandle) {
-    let (Some(tasks), Some(state)) = (
+    let (Some(tasks), Some(state), Some(gate)) = (
         app.try_state::<Arc<TaskManager>>(),
         app.try_state::<TrayState>(),
+        app.try_state::<Arc<RoomGate>>(),
     ) else {
         return;
     };
     let _serial = lock(&state.serial);
     let ids = resume_targets(&lock(&state.paused_by_tray), &task_monitoring(&tasks));
-    match tasks.set_monitoring(&ids, true) {
+    match gate.resume(&tasks, limit(app), &ids) {
         Ok(_) => {
             lock(&state.paused_by_tray).clear();
             refresh_menu_items(app);
+        }
+        Err(error) if error.kind == ErrorKind::RoomLimit => {
+            super::show_main_window(app);
+            let _ = app.emit(ROOM_LIMIT_PROMPT_EVENT, error.message);
         }
         Err(error) => log::error!("录播宝托盘恢复监控失败：{}", error.message),
     }

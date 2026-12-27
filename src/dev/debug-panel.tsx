@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { isMockBackend } from "@/lib/api";
 import { hasModifier, isMac, platform as activePlatform, type Platform, type WindowMaterial } from "@/lib/platform";
 import {
+  licenseNames,
   materialNames,
   overrideLabels,
   platformNames,
@@ -28,6 +29,7 @@ import {
   reloadWith,
   rememberTheme,
   resetAll,
+  type LicenseScenario,
   type Theme,
 } from "@/dev/overrides";
 
@@ -104,6 +106,7 @@ const materialOptions = (["mica", "vibrancy", "none"] as const).map((value) => (
   value,
   label: materialNames[value],
 }));
+const licenseOptions = (Object.keys(licenseNames) as LicenseScenario[]).map((value) => ({ value, label: licenseNames[value] }));
 const themeOptions: { value: Theme; label: string }[] = [
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
@@ -179,7 +182,7 @@ export default function DebugPanel() {
               <Switch
                 id="dev-mock"
                 checked={overrides.mock}
-                onCheckedChange={(checked) => reloadWith({ mock: checked, tasks: null })}
+                onCheckedChange={(checked) => reloadWith({ mock: checked, tasks: null, license: null })}
               />
             </span>
           )}
@@ -234,6 +237,18 @@ export default function DebugPanel() {
         </Section>
 
         <Separator />
+
+        <Section title="授权" note={isMockBackend ? "跟随：试用中。切换后重新加载。" : "只在示例数据下可用。"}>
+          <div className="overflow-x-auto">
+            <Choices
+              label="授权"
+              value={overrides.license}
+              options={licenseOptions}
+              onChange={(value: LicenseScenario | null) => reloadWith({ license: value })}
+              disabled={!isMockBackend}
+            />
+          </div>
+        </Section>
 
         <Section
           title="少见状态"

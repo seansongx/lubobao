@@ -1,6 +1,7 @@
 import { AlertTriangle, Bell } from "lucide-react";
 
 import type { DisplayStatus, TaskSnapshot } from "@/lib/api";
+import { useLicense } from "@/lib/license";
 import { cn } from "@/lib/utils";
 import { statusLabels } from "@/pages/rooms/format";
 
@@ -62,14 +63,18 @@ export function statusText(task: TaskSnapshot): string {
   return statusLabels[task.display];
 }
 
+/** 降为免费版时被暂停的原因。 */
+export const OVER_LIMIT_REASON = "超出免费版数量，已暂停监控";
+
 export function TaskStatus({ task }: { task: TaskSnapshot }) {
+  const overLimit = useLicense().rooms.paused.includes(task.id) && task.display === "paused";
   return (
     <span
       className={cn("inline-flex min-w-0 items-center gap-[7px] text-[12.5px]", textClass[task.display])}
-      title={task.displayReason ?? undefined}
+      title={task.displayReason ?? (overLimit ? OVER_LIMIT_REASON : undefined)}
     >
       <StatusMark status={task.display} />
-      <span className="truncate">{statusText(task)}</span>
+      <span className="truncate">{overLimit ? `${statusText(task)} · 超出数量` : statusText(task)}</span>
     </span>
   );
 }

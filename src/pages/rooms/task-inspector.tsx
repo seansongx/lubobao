@@ -32,7 +32,8 @@ import {
   startRecording,
   stopRecording,
 } from "@/pages/rooms/task-actions";
-import { TaskStatus } from "@/pages/rooms/task-status";
+import { useLicense } from "@/lib/license";
+import { OVER_LIMIT_REASON, TaskStatus } from "@/pages/rooms/task-status";
 import { useNow } from "@/pages/rooms/use-now";
 
 const ACTIVITY_LIMIT = 20;
@@ -195,6 +196,9 @@ export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit
   const [busy, setBusy] = useState<"stop" | "start" | "monitor" | "check" | null>(null);
   const recording = isRecordingActive(task.record);
   const paused = task.monitoring === "paused";
+  const { rooms } = useLicense();
+  const overLimit = paused && !recording && rooms.paused.includes(task.id);
+  const pauseLater = !paused && rooms.pending.includes(task.id);
   const canRestart = canRestartRecording(task);
   const canCheck = canCheckNow(task);
   const live = describeLive(task.live);
@@ -273,6 +277,27 @@ export const TaskInspector = memo(function TaskInspector({ task, onClose, onEdit
             </Notice>
           );
         })()}
+
+        {(overLimit || pauseLater) && (
+          <Notice
+            tone="info"
+            title={overLimit ? OVER_LIMIT_REASON : "录完这场后暂停监控"}
+            actions={
+              onNavigate ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => onNavigate("settings", { settingsGroup: "license" })}
+                >
+                  查看授权
+                </Button>
+              ) : undefined
+            }
+          >
+            {overLimit ? "激活后自动恢复。也可以先暂停其他直播间，再恢复这个。" : "超出免费版数量。暂停其他直播间后，这个会保留。"}
+          </Notice>
+        )}
 
         <Section title="状态">
           <div className="grid grid-cols-3 gap-1.5">

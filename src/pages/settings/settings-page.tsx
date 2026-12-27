@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AboutSection } from "@/pages/settings/about-section";
 import { ComponentsSection } from "@/pages/settings/components-section";
+import { LicenseSection } from "@/pages/settings/license-section";
 import {
   AccountsSection,
   CheckSection,
@@ -29,6 +30,7 @@ const groups: { id: GroupId; label: string }[] = [
   { id: "script", label: "录后脚本" },
   { id: "notify", label: "托盘与通知" },
   { id: "components", label: "组件" },
+  { id: "license", label: "授权" },
   { id: "about", label: "关于" },
 ];
 
@@ -63,7 +65,7 @@ class SettingsErrorBoundary extends Component<BoundaryProps, { error: Error | nu
   }
 }
 
-type FormGroupId = Exclude<GroupId, "components" | "about">;
+type FormGroupId = Exclude<GroupId, "components" | "license" | "about">;
 
 function SettingsGroup({ group, ctx }: { group: FormGroupId; ctx: SettingsController }) {
   switch (group) {
@@ -116,6 +118,8 @@ export function SettingsPage({ focusGroup }: SettingsPageProps) {
   let body;
   if (group === "components") {
     body = <ComponentsSection ctx={controller} />;
+  } else if (group === "license") {
+    body = <LicenseSection />;
   } else if (group === "about") {
     body = <AboutSection ctx={controller} />;
   } else if (controller) {

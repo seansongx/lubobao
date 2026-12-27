@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent } from "react";
-import { Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import type { Navigate } from "@/components/navigation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Quality, type TaskSnapshot, type UpdateTaskInput } from "@/lib/api";
+import { buyLicense } from "@/lib/license";
 import { describeError, isRecordingActive, type ErrorView } from "@/pages/rooms/format";
 import { Notice } from "@/pages/rooms/notice";
 import { RecordOptions } from "@/pages/rooms/task-form-fields";
@@ -24,11 +26,12 @@ interface EditTaskDialogProps {
   task: TaskSnapshot;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onNavigate?: Navigate;
 }
 
 type Problem = { kind: "error"; error: ErrorView } | { kind: "duplicate"; existing: TaskSnapshot[] };
 
-export function EditTaskDialog({ task, open, onOpenChange }: EditTaskDialogProps) {
+export function EditTaskDialog({ task, open, onOpenChange, onNavigate }: EditTaskDialogProps) {
   const id = useId();
   const [url, setUrl] = useState(() => task.url);
   const [quality, setQuality] = useState<Quality>(() => task.quality);
@@ -130,7 +133,31 @@ export function EditTaskDialog({ task, open, onOpenChange }: EditTaskDialogProps
           </div>
 
           {problem?.kind === "error" && (
-            <Notice tone="error" title={problem.error.title}>
+            <Notice
+              tone="error"
+              title={problem.error.title}
+              actions={
+                problem.error.kind === "room_limit" && onNavigate ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        onOpenChange(false);
+                        onNavigate("settings", { settingsGroup: "license" });
+                      }}
+                    >
+                      输入激活码
+                    </Button>
+                    <Button type="button" variant="outline" size="xs" onClick={buyLicense}>
+                      购买
+                      <ExternalLink aria-hidden />
+                    </Button>
+                  </>
+                ) : undefined
+              }
+            >
               {problem.error.advice && <span className="block">{problem.error.advice}</span>}
               {problem.error.message && <span className="mt-0.5 block text-xs">原因：{problem.error.message}</span>}
             </Notice>

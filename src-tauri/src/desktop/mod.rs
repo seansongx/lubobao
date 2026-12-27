@@ -221,6 +221,7 @@ fn main_window_in_background(app: &tauri::AppHandle) -> bool {
 
 /// 任务事件（任意线程）：更新通知跟踪，需要发通知时转到主线程。
 pub fn on_task_event(app: &tauri::AppHandle, event: &TaskEvent) {
+    crate::licensing::tauri_glue::on_task_event(app, event);
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
