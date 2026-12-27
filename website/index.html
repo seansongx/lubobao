@@ -30,6 +30,7 @@
         <nav aria-label="页面导航">
           <ul>
             <li class="nav-optional"><a href="#features">功能</a></li>
+            <li><a href="#pricing">价格</a></li>
             <li><a href="#download">下载</a></li>
             <li class="nav-optional"><a href="#first-run">首次打开</a></li>
             <li><a href="https://github.com/seansongx/lubobao">GitHub</a></li>
@@ -44,10 +45,10 @@
           <h1 id="hero-title"><span class="nowrap">开播自动录，</span><span class="nowrap">不用再蹲直播</span></h1>
           <p class="lead">添加抖音、B站、虎牙、TikTok、YouTube 等 25 个平台的直播间，录播宝在后台定时检测，主播一开播就录，下播自动收尾，录像存在你自己的电脑上。</p>
           <div class="actions">
-            <a class="btn btn-primary btn-lg" id="hero-download" href="#download">免费下载</a>
+            <a class="btn btn-primary btn-lg" id="hero-download" href="#download">下载录播宝</a>
             <a class="btn btn-ghost btn-lg" href="https://github.com/seansongx/lubobao">GitHub 源代码</a>
           </div>
-          <p class="hero-meta">开源 · GPLv3 许可证 · Windows / macOS / Linux</p>
+          <p class="hero-meta">试用 14 天，之后可免费自动录制 3 个直播间 · 开源 · Windows / macOS / Linux</p>
         </div>
         <figure class="wrap hero-shot">
           <div class="shot">
@@ -139,7 +140,38 @@
         </div>
       </section>
 
-      <section class="section section-alt" id="download" data-state="loading" aria-labelledby="download-title">
+      <section class="section section-alt" id="pricing" aria-labelledby="pricing-title">
+        <div class="wrap">
+          <header class="section-head">
+            <h2 id="pricing-title">价格</h2>
+            <p>只有自动录制的数量不同，其他功能都一样，不限时长，不加水印。</p>
+          </header>
+          <div class="plans">
+            <article class="plan">
+              <h3>试用</h3>
+              <p class="plan-limit">不限数量</p>
+              <p>第一次启动后 14 天，不用注册。</p>
+            </article>
+            <article class="plan">
+              <h3>免费版</h3>
+              <p class="plan-limit">3 个直播间</p>
+              <p>试用结束后，最多自动录制 3 个直播间。只提醒开播、不录制的不占数量。</p>
+            </article>
+            <article class="plan">
+              <h3>激活码</h3>
+              <p class="plan-limit">不限数量</p>
+              <p>一次付款，含一年更新。一年内发布的版本之后可以一直用。</p>
+              <a class="btn btn-ghost" href="https://xiaofany.com/buy/lubobao">查看价格</a>
+            </article>
+          </div>
+          <div class="plan-notes">
+            <p>试用结束时，正在录制的录完这场再暂停，直播间、设置和录像都不会删除。命令行版和 Docker 镜像没有数量限制，也不需要激活。</p>
+            <p>软件每天联网核对一次授权，发送设备标识、软件版本和系统版本，激活时还会发送激活码和设备名。设备标识由系统机器码换算得到，不上传原始机器码，也不会上传直播间和录像。已激活的设备连续 30 天不联网会暂时变为免费版，联网后恢复。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="download" data-state="loading" aria-labelledby="download-title">
         <div class="wrap">
           <header class="section-head">
             <h2 id="download-title">下载录播宝</h2>
@@ -277,11 +309,11 @@ docker exec lubobao lubobao-cli add https://live.douyin.com/123456</code></pre><
         </div>
       </section>
 
-      <section class="section" id="first-run" aria-labelledby="first-run-title">
+      <section class="section section-alt" id="first-run" aria-labelledby="first-run-title">
         <div class="wrap">
           <header class="section-head">
             <h2 id="first-run-title">第一次打开时</h2>
-            <p>录播宝是开源免费软件，安装包不做代码签名，系统第一次打开时会提示来源未知，按下面的步骤放行一次即可。</p>
+            <p>安装包不做代码签名，系统第一次打开时会提示来源未知，按下面的步骤放行一次即可。</p>
           </header>
 
           <details class="guide" id="first-run-win">
@@ -324,10 +356,10 @@ docker exec lubobao lubobao-cli add https://live.douyin.com/123456</code></pre><
         </div>
       </section>
 
-      <section class="section section-alt open-source" id="open-source" aria-labelledby="oss-title">
+      <section class="section open-source" id="open-source" aria-labelledby="oss-title">
         <div class="wrap narrow oss-inner">
-          <h2 id="oss-title">开源，免费使用</h2>
-          <p>源代码在 GitHub 上以 GPLv3 许可证开源。录制行为参考了开源项目 <a href="https://github.com/ihmily/StreamCap">StreamCap</a>，界面与实现为独立重写。</p>
+          <h2 id="oss-title">开源</h2>
+          <p>源代码在 GitHub 上以 GPLv3 许可证发布，可以自由使用、修改和分发。录制行为参考了开源项目 <a href="https://github.com/ihmily/StreamCap">StreamCap</a>，界面与实现为独立重写。</p>
           <div class="actions">
             <a class="btn btn-ghost" href="https://github.com/seansongx/lubobao">在 GitHub 上查看</a>
             <a class="btn btn-ghost" href="https://github.com/seansongx/lubobao/blob/main/LICENSE">GPLv3 许可证</a>

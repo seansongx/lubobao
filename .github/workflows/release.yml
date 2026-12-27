@@ -88,6 +88,11 @@ jobs:
             exit 1
           fi
 
+      # 没有授权公钥的安装包不限自动录制的数量，不能当正式版发出去。fork 可以不启用授权。
+      - name: Check license key
+        if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'seansongx/lubobao'
+        run: node scripts/check-license-key.mjs
+
       - run: npm ci
 
       # 应用内更新的签名，只在推送 v* 标签时进行：需要 release 环境里的签名私钥，以及 tauri.conf.json
@@ -278,7 +283,7 @@ jobs:
 
           ## 首次打开提示
 
-          录播宝是开源免费软件，安装包不做代码签名，第一次打开时系统会提示：
+          安装包不做代码签名，第一次打开时系统会提示：
 
           - **Windows**：SmartScreen 提示“已保护你的电脑”时，点“更多信息”→“仍要运行”。
           - **macOS**：推荐在终端执行一键安装 `curl -fsSL https://lubobao.xiaofany.com/install.sh | sh`，它会下载对应芯片的版本、校验 SHA-256 后装进“应用程序”，不需要额外放行。手动下载 dmg 时：把录播宝拖进“应用程序”，先双击打开一次；macOS 15 及以上被拦下后，到“系统设置 → 隐私与安全性”底部点“仍要打开”（更早的系统可以在 Finder 里右键点应用 →“打开”）。如果提示“已损坏，无法打开”，在终端执行 `xattr -dr com.apple.quarantine /Applications/录播宝.app` 后再打开。

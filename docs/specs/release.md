@@ -82,10 +82,14 @@ xiaofany.com 后台还要先建好软件：slug `lubobao`、框架 `tauri`，「
 - 推送 `v*` 标签时 release 环境里缺签名私钥，或公钥还是占位符：构建直接失败，不会发出一个无法应用内更新的正式版；
 - publish-xiaofany.yml 缺 `RELEASE_TOKEN` 时给出 notice 后跳过。
 
+授权公钥：把 xiaofany.com 后台「激活码」页显示的公钥填进 `src-tauri/src/licensing/mod.rs` 的 `PUBLIC_KEYS`。没有公钥的安装包不启用授权、不限数量，所以本仓库推送 `v*` 标签时由 `scripts/check-license-key.mjs` 检查，为空或格式不对就失败；fork 不检查。换签名密钥时新旧两把同时保留一段时间，旧版本只认旧公钥。
+
+发布时间：推送 `v*` 标签的构建把标签所在提交的时间（`LUBOBAO_RELEASED_AT`）编译进程序，用来和激活码的更新有效期比较，见[授权与反馈](licensing.md)。手动运行和自行编译的没有，不受限制。
+
 ## 每次发版
 
 1. **改版本号、写更新说明**：`node scripts/set-version.mjs 0.1.1`（同时改 package.json、package-lock.json、tauri.conf.json、Cargo.toml、Cargo.lock），`node scripts/check-version.mjs` 核对。在 `docs/release-notes/<版本>.md`（例如 `docs/release-notes/0.1.1.md`）写好本版本的更新说明，和版本号一起提交并合入 main。这个文件只写「更新内容」标题下面的正文，不带标题和分隔注释；只用纯文本和简单的 Markdown（标题、列表、粗体、链接），应用的更新对话框只认这些。0.1.0 的说明见 [docs/release-notes/0.1.0.md](../release-notes/0.1.0.md)。
-2. **打标签**：`git tag v0.1.1`，`git push origin v0.1.1`。release.yml 先检查标签与版本号一致、`docs/release-notes/<版本>.md` 存在且有内容（没有就立即失败，不会白打包），再在 Windows、macOS（arm64、x64）、Linux 上打包，用 tauri.conf.json 里的公钥校验每个 `.sig`（私钥和公钥不是一对时失败），用 `scripts/updater-latest-json.mjs` 生成 GitHub 兜底更新清单 `latest.json`（四个平台的签名和 Release 下载地址，缺任何一个平台的更新包或 `.sig` 都失败；此时还没有更新说明），然后建草稿 Release，附上全部文件、`SHA256SUMS.txt` 和 `latest.json`。草稿正文的「## 更新内容」下面直接是 `docs/release-notes/<版本>.md` 的内容，接着是 `<!-- 以上为应用内更新说明 -->` 和安装说明。`latest.json` 不在 `SHA256SUMS.txt` 里：发布后它会被改写。Docker 镜像以 `<版本>` 推到 GHCR。
+2. **打标签**：`git tag v0.1.1`，`git push origin v0.1.1`。release.yml 先检查标签与版本号一致、`docs/release-notes/<版本>.md` 存在且有内容、授权公钥已填（缺一样就立即失败，不会白打包），再在 Windows、macOS（arm64、x64）、Linux 上打包，用 tauri.conf.json 里的公钥校验每个 `.sig`（私钥和公钥不是一对时失败），用 `scripts/updater-latest-json.mjs` 生成 GitHub 兜底更新清单 `latest.json`（四个平台的签名和 Release 下载地址，缺任何一个平台的更新包或 `.sig` 都失败；此时还没有更新说明），然后建草稿 Release，附上全部文件、`SHA256SUMS.txt` 和 `latest.json`。草稿正文的「## 更新内容」下面直接是 `docs/release-notes/<版本>.md` 的内容，接着是 `<!-- 以上为应用内更新说明 -->` 和安装说明。`latest.json` 不在 `SHA256SUMS.txt` 里：发布后它会被改写。Docker 镜像以 `<版本>` 推到 GHCR。
 3. **审核草稿**：在 GitHub 的 Releases 页面打开草稿。
    - 看一遍「更新内容」：`<!-- 以上为应用内更新说明 -->` 以上的部分会显示在应用的更新对话框里，也是 xiaofany.com 和官网上的版本说明；以下的安装说明不会。一般不用改；要改的话，先改 `docs/release-notes/<版本>.md` 并提交，再在草稿里改成同样的内容，保持仓库和发布出去的一致（保留标题和分隔注释）。
    - 用命令行改也可以：`gh release view v0.1.1 --json body --jq .body > body.md`，编辑后 `gh release edit v0.1.1 --notes-file body.md`。
