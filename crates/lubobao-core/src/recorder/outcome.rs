@@ -117,6 +117,18 @@ const INPUT_MARKERS: &[&str] = &[
     "stream ends prematurely",
 ];
 
+/// 选项用错位置时的错误文本，后面跟着「input url 源地址」。
+const MISPLACED_OPTION_MARKER: &str = " cannot be applied to ";
+
+/// 当前 FFmpeg 版本不接受某个录制参数时，返回报错里说明选项的部分（不含源地址）。
+fn rejected_option(lines: &[String]) -> Option<&str> {
+    lines
+        .iter()
+        .filter(|line| line.starts_with("Option "))
+        .find_map(|line| line.split_once(MISPLACED_OPTION_MARKER))
+        .map(|(option, _)| option)
+}
+
 fn contains_any(lines: &[String], markers: &[&str]) -> bool {
     lines.iter().any(|line| {
         let line = format!("{} ", line.to_lowercase());
@@ -139,7 +151,8 @@ pub fn last_error(lines: &[String]) -> Option<String> {
 /// 1. 引擎主动停止的，按停止原因：用户停止、磁盘不足；看门狗停止记为网络错误。
 /// 2. 收到过数据后 ffmpeg 自行退出：错误里有读写超时记为网络错误，否则记为直播结束或断流
 ///    （源站正常关闭和连接被重置都属于断流，退出码不影响判断）。
-/// 3. 没收到数据就退出：有连接、HTTP 或 TLS 错误记为网络错误；有输出端或参数错误记为
+/// 3. 没收到数据就退出：FFmpeg 不接受录制参数时记为 ffmpeg 异常退出（先于其他判断，
+///    因为报错里带源地址，后续行又像输入端错误）；有连接、HTTP 或 TLS 错误记为网络错误；有输出端或参数错误记为
 ///    ffmpeg 异常退出；只有输入端错误（空内容、HTML、无法识别的数据）或正常退出时记为
 ///    直播结束，交给调度重新检测；其余记为 ffmpeg 异常退出。
 pub fn classify(summary: &ExitSummary<'_>) -> (EndReason, Option<String>) {
@@ -167,6 +180,12 @@ pub fn classify(summary: &ExitSummary<'_>) -> (EndReason, Option<String>) {
             return (EndReason::NetworkError, detail);
         }
         return (EndReason::StreamEnded, detail);
+    }
+    if let Some(option) = rejected_option(tail) {
+        return (
+            EndReason::FfmpegFailed,
+            Some(format!("当前 FFmpeg 版本不接受录制参数：{option}")),
+        );
     }
     if contains_any(tail, TIMEOUT_MARKERS) || contains_any(tail, NETWORK_MARKERS) {
         return (EndReason::NetworkError, detail);
@@ -370,6 +389,29 @@ mod tests {
         });
         assert_eq!(reason, EndReason::FfmpegFailed);
         assert_eq!(message.as_deref(), Some("ffmpeg 异常退出，退出码 -22"));
+    }
+
+    #[test]
+    fn rejected_option_is_ffmpeg_failure_not_a_source_problem() {
+        // 真实样本：FFmpeg 9.1。源地址里的 timeout 不应被当成网络错误。
+        let tail = lines(&[
+            "Option thread_queue_size (set the maximum number of queued packets per stream on the muxer) cannot be applied to input url http://127.0.0.1:9/live.flv?sign=timeout -- you are trying to apply an input option to an output file or vice versa. Move this option before the file it belongs to.",
+            "Error parsing options for input file http://127.0.0.1:9/live.flv?sign=timeout.",
+            "Error opening input files: Invalid argument",
+        ]);
+        let (reason, message) = classify(&ExitSummary {
+            stop_cause: None,
+            exit_code: Some(-22),
+            received_media: false,
+            stderr_tail: &tail,
+        });
+        assert_eq!(reason, EndReason::FfmpegFailed);
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "当前 FFmpeg 版本不接受录制参数：Option thread_queue_size (set the maximum number of queued packets per stream on the muxer)"
+            )
+        );
     }
 
     #[test]
