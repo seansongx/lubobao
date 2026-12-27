@@ -80,18 +80,20 @@
 在仓库根目录运行：
 
 ```powershell
-npm run build
 node docs/brand/xiaofany/capture.mjs
 ```
 
-脚本用 `vite preview` 在 127.0.0.1:4180 提供正式构建（不占用 1420，正式构建的状态栏没有「调试」入口），再用无头 Edge（找不到时用 Chrome，也可用环境变量 `BROWSER` 指定）通过 DevTools 协议打开页面：
+脚本在 127.0.0.1:4180 启动 Vite 开发服务器（不占用 1420，截完自动关闭），再用无头 Edge（找不到时用 Chrome，也可用环境变量 `BROWSER` 指定）通过 DevTools 协议打开页面。示例数据 `src/lib/mock-api.ts` 只在开发构建里，正式构建打开后是空的，所以不能用 `vite preview` 截图。
 
-- 页面地址带 `?platform=windows&ffmpeg=ready`，浅色，窗口 1280×800、两倍像素；浏览器里不在 Tauri 中，自动使用 `src/lib/mock-api.ts` 的示例数据。
-- 示例数据默认会在启动约 10 秒后弹出「发现新版本」对话框，脚本在每次页面加载后调用 `window.__lubobaoMock.setUpdate("none")` 关掉它；每次截图前还会检查页面上没有对话框、菜单、提示框或 toast，有就报错退出。
+- 页面地址带 `?platform=windows&ffmpeg=ready`，浅色，窗口 1280×800、两倍像素。
+- 开发构建状态栏右端的「调试」入口，脚本在截图页面里用样式隐藏，不改软件界面。
+- 页面里的时钟固定从 2026-11-22 21:37 开始走，和示例录像的文件名对得上，每次截图的日期和动态条数也一致。改了示例数据里的文件名日期，要同步改脚本的 `fixedClock`。
+- 示例数据默认会在启动约 10 秒后弹出「发现新版本」对话框，脚本打开页面后调用 `window.__lubobaoMock.setUpdate("none")` 关掉它；每次截图前还会检查页面上没有对话框、菜单、提示框、toast 和「调试」入口，有就报错退出。
 - 直播间页点选第一行「录制中」显示详情；录像库双击进入「抖音 / 一只小羊驼」；动态和设置直接打开。
 - 每页的整窗图用 `gallery.html` 排版成 1600×1000 的 `gallery-*.png` 和 `gallery-*.webp`。
-- 同一次运行还会更新官网的截图：`website/assets/rooms.webp`（首屏整窗，2560×1600）和四张局部放大图 `*-detail.webp`（裁剪区域写在脚本的 `websiteCrops` 里，界面布局变了要重新量）。调试时可以用环境变量 `CAPTURE_SOURCES` 指定一个目录，另存整窗原图。
+- 同一次运行还会更新官网的截图：`website/assets/rooms.webp`（首屏整窗，2560×1600）和四张局部放大图 `*-detail.webp`（裁剪区域写在脚本的 `websiteCrops` 里，界面布局变了要重新量，尺寸变了同步改 `website/index.html` 里的 width、height 和 alt）。调试时可以用环境变量 `CAPTURE_SOURCES` 指定一个目录，另存整窗原图。
+- README 用的 `docs/screenshots/` 三张（直播间、录像库、设置）也在同一次运行里生成，1280×800、一倍像素。
 - 封面先按 1280×800、两倍像素截一张不选中行的直播间页，再用 `cover.html` 排版成 1600×1000，同时输出 `cover.png` 和 `cover.webp`。
 - 图标把 `docs/brand/app-icon.svg` 渲染成 256×256 透明底 PNG。
 
-只依赖 Node 22 以上（内置 WebSocket）和本机的 Edge 或 Chrome，不需要额外安装 npm 包。示例数据里的时长、码率随时间变化，每次截图的数字会略有不同。
+只依赖 Node 22 以上（内置 WebSocket）和本机的 Edge 或 Chrome，除 `npm ci` 装好的项目依赖外不需要额外安装 npm 包。示例数据里的码率随机波动，每次截图的数字会略有不同。
