@@ -81,8 +81,6 @@ pub fn build_args(spec: &CommandSpec<'_>) -> Vec<OsString> {
     push(&[
         "-protocol_whitelist",
         PROTOCOL_WHITELIST,
-        "-thread_queue_size",
-        "1024",
         "-analyzeduration",
         ANALYZE_DURATION_US,
         "-probesize",
@@ -313,6 +311,8 @@ mod tests {
         assert!(!args.iter().any(|arg| arg == "-m3u8_hold_counters"));
         assert!(!args.iter().any(|arg| arg.starts_with("-reconnect")));
         assert!(!args.iter().any(|arg| arg == "-re"));
+        // FFmpeg 7 起它对输入不起作用，9.1 起放在输入前会直接报错退出。
+        assert!(!args.iter().any(|arg| arg == "-thread_queue_size"));
         // 输入选项都在 -i 之前。
         for flag in ["-rw_timeout", "-user_agent", "-analyzeduration", "-fflags"] {
             assert!(position(&args, flag) < input, "{flag} must precede -i");
