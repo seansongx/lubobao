@@ -48,6 +48,8 @@ const REVOKING_CODES: &[&str] = &[
     "trial_expired",
 ];
 
+/// 反馈内容的字数上限，按 UTF-16 计，与服务端和界面一致。
+const FEEDBACK_MAX: usize = 1000;
 const HOUR: i64 = 3600;
 const DAY: i64 = 86400;
 /// 免费版最多自动录制几个直播间。
@@ -106,7 +108,8 @@ pub struct LicenseStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LicenseError {
-    /// 服务端的错误码，或 `unavailable`、`not_configured`、`no_license`、`storage`、`clock`。
+    /// 服务端的错误码，或 `unavailable`、`rate_limited`、`invalid_input`、`not_configured`、
+    ///`no_license`、`storage`、`clock`。
     pub code: String,
     pub message: String,
 }
@@ -124,8 +127,8 @@ impl From<Failure> for LicenseError {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Rejected { code, message } => Self { code, message },
-            Failure::Unavailable(message) => Self {
-                code: "unavailable".into(),
+            Failure::Unavailable { code, message } => Self {
+                code: code.into(),
                 message,
             },
         }
@@ -455,7 +458,7 @@ impl LicenseManager {
         let mut body = Map::new();
         body.insert("product".into(), PRODUCT.into());
         body.insert("license".into(), token.into());
-        match self.client.post("deactivate", &body).await {
+        match self.client.post("licenses/deactivate", &body).await {
             Ok(_) => self.drop_license(),
             Err(failure) => {
                 if !self.drop_if_revoked(&failure) {
@@ -468,6 +471,26 @@ impl LicenseManager {
         }
         self.announce(now);
         Ok(self.status(now))
+    }
+
+    /// 提交反馈。没有内置公钥的构建也能用；有本地授权文件时附上，方便对应到激活码。
+    pub async fn submit_feedback(&self, content: &str, contact: &str) -> Result<(), LicenseError> {
+        let content = content.trim();
+        let length = content.encode_utf16().count();
+        if length == 0 || length > FEEDBACK_MAX {
+            return Err(LicenseError::new(
+                "invalid_input",
+                "反馈内容要在 1 到 1000 字之间",
+            ));
+        }
+        let mut body = self.client_info();
+        body.insert("content".into(), content.into());
+        body.insert("contact".into(), contact.trim().into());
+        if let Stored::Valid { token, .. } = &self.lock().stored {
+            body.insert("license".into(), token.clone().into());
+        }
+        self.client.post("feedback", &body).await?;
+        Ok(())
     }
 
     fn ensure_configured(&self) -> Result<(), LicenseError> {

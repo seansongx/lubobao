@@ -361,3 +361,57 @@ fn versions_released_after_the_update_period_are_treated_as_free() {
     fs::remove_file(dir.path().join(LICENSE_FILE)).unwrap();
     assert!(!open_at(dir.path(), &server, NOW).needs_renewal(i64::MAX));
 }
+
+#[tokio::test]
+async fn feedback_carries_versions_and_the_local_license() {
+    let dir = tempfile::tempdir().unwrap();
+    save(dir.path(), "license");
+    let ok = (201, r#"{"ok":true,"id":"1"}"#.to_string());
+    let server = FakeServer::start(vec![ok.clone(), ok]);
+    let manager = open_at(dir.path(), &server, NOW);
+    let longest = "字".repeat(1000);
+    let content = format!("  {longest}\n");
+    manager.submit_feedback(&content, " a@b.c ").await.unwrap();
+    // 没有授权文件时不带，也能提交。
+    fs::remove_file(dir.path().join(LICENSE_FILE)).unwrap();
+    let manager = open_at(dir.path(), &server, NOW);
+    manager.submit_feedback("好用", "").await.unwrap();
+
+    let requests = server.requests.lock().unwrap();
+    let (action, body) = &requests[0];
+    assert_eq!(action, "feedback");
+    assert_eq!(body["product"], "lubobao");
+    assert_eq!(body["content"], longest);
+    assert_eq!(body["contact"], "a@b.c");
+    assert_eq!(body["appVersion"], "1.0.0");
+    assert_eq!(body["license"], fixture("license"));
+    assert!(requests[1].1.get("license").is_none());
+}
+
+#[tokio::test]
+async fn feedback_failures_are_told_apart_and_keep_the_license() {
+    let dir = tempfile::tempdir().unwrap();
+    save(dir.path(), "license");
+    let server = FakeServer::start(vec![
+        rejected(429, "rate_limited"),
+        rejected(404, "product_not_found"),
+        (500, "{}".into()),
+    ]);
+    let manager = open_at(dir.path(), &server, NOW);
+    // 不合规的不发请求。
+    for content in [" \n".to_string(), "字".repeat(1001)] {
+        let error = manager.submit_feedback(&content, "").await.unwrap_err();
+        assert_eq!(error.code, "invalid_input");
+    }
+    for expected in [
+        "rate_limited",
+        "product_not_found",
+        "licensing_unavailable",
+        // 假服务器答完就关闭，相当于断网。
+        "unavailable",
+    ] {
+        let error = manager.submit_feedback("好用", "").await.unwrap_err();
+        assert_eq!(error.code, expected);
+    }
+    assert_eq!(stored(dir.path()), Some(fixture("license")));
+}

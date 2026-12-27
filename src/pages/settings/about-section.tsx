@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { announceSettingsChanged, api, FEEDBACK_URL, REPO_URL, WEBSITE_URL, type BackupPayload } from "@/lib/api";
+import { FeedbackForm } from "@/pages/settings/feedback-form";
 import { FieldRow, SettingsCard, SwitchField } from "@/pages/settings/fields";
 import { Markdown } from "@/pages/settings/markdown";
 import type { SettingsController } from "@/pages/settings/use-settings";
@@ -199,13 +200,14 @@ export function AboutSection({ ctx }: { ctx: SettingsController | null }) {
         </FieldRow>
       </SettingsCard>
       <SettingsCard title="问题反馈">
-        <FieldRow label="提交反馈" description="在 GitHub 上报告问题或提出建议，需要 GitHub 账号">
+        <FeedbackForm />
+        <FieldRow label="GitHub 反馈" description="给开发者用，需要 GitHub 账号，内容公开">
           <Button type="button" variant="outline" size="sm" onClick={() => void api.openUrl(FEEDBACK_URL)}>
+            打开 GitHub
             <ExternalLink aria-hidden />
-            提交反馈
           </Button>
         </FieldRow>
-        <FieldRow label="应用日志" description="报告问题时附上 lubobao.log，便于排查；日志里可能有直播间链接，上传前可自行检查">
+        <FieldRow label="应用日志" description="在 GitHub 反馈时附上 lubobao.log，便于排查；日志里可能有直播间链接，上传前可自行检查">
           <Button type="button" variant="outline" size="sm" onClick={revealLog}>
             <FolderOpen aria-hidden />
             打开日志位置

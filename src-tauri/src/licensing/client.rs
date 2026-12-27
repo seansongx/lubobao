@@ -1,4 +1,4 @@
-//! xiaofany.com 授权接口的请求。只区分两类失败：服务端明确拒绝（带错误码），和其他一切情况
+//! xiaofany.com 授权和反馈接口的请求。只区分两类失败：服务端明确拒绝（带错误码），和其他一切情况
 //! （断网、超时、5xx、429、返回的不是约定的 JSON）。后者都不代表授权失效。
 
 use std::time::Duration;
@@ -13,8 +13,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 pub enum Failure {
     /// 服务端拒绝。`code` 见 xiaofany.com 的接口参考。
     Rejected { code: String, message: String },
-    /// 暂时用不了，稍后重试。
-    Unavailable(String),
+    /// 暂时用不了，稍后重试。`code` 只用来给界面选提示：`unavailable`（连不上）、`rate_limited`、
+    /// `licensing_unavailable`（服务端出错）。
+    Unavailable { code: &'static str, message: String },
 }
 
 /// 激活、续期、试用成功时的返回，只取客户端用到的字段。
@@ -51,15 +52,15 @@ impl Client {
     }
 
     pub async fn issue(&self, action: &str, body: &Map<String, Value>) -> Result<Issued, Failure> {
-        let value = self.post(action, body).await?;
+        let value = self.post(&format!("licenses/{action}"), body).await?;
         serde_json::from_value(value).map_err(|_| unexpected())
     }
 
-    pub async fn post(&self, action: &str, body: &Map<String, Value>) -> Result<Value, Failure> {
+    pub async fn post(&self, path: &str, body: &Map<String, Value>) -> Result<Value, Failure> {
         let body = serde_json::to_vec(body).map_err(|_| unexpected())?;
         let response = self
             .http
-            .post(format!("{}/api/v1/licenses/{action}", self.base))
+            .post(format!("{}/api/v1/{path}", self.base))
             .header("Content-Type", "application/json")
             .body(body)
             .send()
@@ -72,19 +73,26 @@ impl Client {
 }
 
 fn offline(error: reqwest::Error) -> Failure {
-    log::warn!("录播宝连接授权服务器失败：{}", error.without_url());
-    Failure::Unavailable("无法连接授权服务器，请检查网络后再试".into())
+    log::warn!("录播宝连接 xiaofany.com 失败：{}", error.without_url());
+    unavailable("unavailable", "无法连接服务器，请检查网络后再试")
 }
 
 fn unexpected() -> Failure {
-    Failure::Unavailable("授权服务器暂时不可用，请稍后再试".into())
+    unavailable("licensing_unavailable", "服务暂时不可用，请稍后再试")
+}
+
+fn unavailable(code: &'static str, message: &str) -> Failure {
+    Failure::Unavailable {
+        code,
+        message: message.into(),
+    }
 }
 
 fn classify(status: u16, body: &[u8]) -> Result<Value, Failure> {
     let value = serde_json::from_slice::<Value>(body).ok();
     match (status, value) {
         (200..=299, Some(value)) => Ok(value),
-        (429, _) => Err(Failure::Unavailable("操作太频繁，请稍后再试".into())),
+        (429, _) => Err(unavailable("rate_limited", "操作太频繁，请稍后再试")),
         (400..=499, Some(value)) => {
             let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
             match text("code") {
@@ -116,25 +124,27 @@ mod tests {
                 message: "已作废".into()
             })
         );
-        for (status, body) in [
-            (404, "<!DOCTYPE html>"),
-            (400, r#"{"error":"请求参数无效","issues":[]}"#),
-            (429, r#"{"error":"太快","code":"rate_limited"}"#),
-            (500, "{}"),
+        let server_error = "licensing_unavailable";
+        for (status, body, expected) in [
+            (404, "<!DOCTYPE html>", server_error),
+            (400, r#"{"error":"请求参数无效","issues":[]}"#, server_error),
             (
-                503,
-                r#"{"error":"没有配置","code":"licensing_unavailable"}"#,
+                429,
+                r#"{"error":"太快","code":"rate_limited"}"#,
+                "rate_limited",
             ),
-            (302, ""),
-            (200, "ok"),
+            (429, "Too Many Requests", "rate_limited"),
+            (500, "{}", server_error),
+            (503, r#"{"error":"没有配置","code":"x"}"#, server_error),
+            (302, "", server_error),
+            (200, "ok", server_error),
         ] {
-            assert!(
-                matches!(
-                    classify(status, body.as_bytes()),
-                    Err(Failure::Unavailable(_))
-                ),
-                "{status} {body}"
-            );
+            match classify(status, body.as_bytes()) {
+                Err(Failure::Unavailable { code, .. }) => {
+                    assert_eq!(code, expected, "{status} {body}");
+                }
+                other => panic!("{status} {body}: {other:?}"),
+            }
         }
         assert!(classify(200, br#"{"ok":true}"#).is_ok());
     }

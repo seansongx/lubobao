@@ -149,6 +149,15 @@ pub async fn activate_license(
     result
 }
 
+#[tauri::command]
+pub async fn submit_feedback(
+    licenses: Licenses<'_>,
+    content: String,
+    contact: String,
+) -> Result<(), LicenseError> {
+    licenses.submit_feedback(&content, &contact).await
+}
+
 /// 立即联网核对一次。
 #[tauri::command]
 pub async fn refresh_license(

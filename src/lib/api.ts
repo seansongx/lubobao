@@ -653,6 +653,8 @@ export interface Backend {
   activateLicense(code: string, deviceName: string): Promise<LicenseStatus>;
   refreshLicense(): Promise<LicenseStatus>;
   deactivateLicense(): Promise<LicenseStatus>;
+  /** 提交反馈（content 1–1000 字）；失败时以 LicenseError reject。 */
+  submitFeedback(content: string, contact: string): Promise<void>;
   onLicenseChanged(handler: (status: LicenseStatus) => void): Promise<UnlistenFn>;
   onRoomLimitChanged(handler: (state: RoomLimitState) => void): Promise<UnlistenFn>;
   /** 托盘「全部恢复监控」超出数量，载荷为说明文字。 */
@@ -748,6 +750,7 @@ const tauriBackend: Backend = {
   activateLicense: (code, deviceName) => invoke("activate_license", { code, deviceName }),
   refreshLicense: () => invoke("refresh_license"),
   deactivateLicense: () => invoke("deactivate_license"),
+  submitFeedback: (content, contact) => invoke("submit_feedback", { content, contact }),
   onLicenseChanged: (handler) => on("license-changed", handler),
   onRoomLimitChanged: (handler) => on("room-limit-changed", handler),
   onRoomLimitPrompt: (handler) => on("room-limit-prompt", handler),

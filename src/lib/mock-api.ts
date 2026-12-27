@@ -2106,6 +2106,12 @@ export function createMockBackend(): Backend {
       setLicense(mockLicense("free", Date.now()));
       return license;
     },
+    // 演示：内容填错误码（例如 rate_limited）得到对应的失败。
+    async submitFeedback(content) {
+      await delay(700);
+      if (/^[a-z]+(_[a-z]+)*$/.test(content)) return Promise.reject({ code: content, message: `演示错误：${content}` });
+      console.info("[mock] 反馈", content);
+    },
     onLicenseChanged: (handler) => licenseChannel.subscribe(handler),
     onRoomLimitChanged: (handler) => roomLimitChannel.subscribe(handler),
     onRoomLimitPrompt: () => Promise.resolve(() => undefined),

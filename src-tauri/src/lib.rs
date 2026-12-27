@@ -134,6 +134,7 @@ pub fn run() {
             licensing::tauri_glue::activate_license,
             licensing::tauri_glue::refresh_license,
             licensing::tauri_glue::deactivate_license,
+            licensing::tauri_glue::submit_feedback,
             library::commands::list_library,
             library::commands::get_disk_space,
             library::commands::get_library_usage,
