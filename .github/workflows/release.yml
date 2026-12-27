@@ -128,6 +128,13 @@ jobs:
             echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/no-updater.json"
             args+=(--config "$RUNNER_TEMP/no-updater.json")
           fi
+          # 发布时间编译进程序，用来和授权的更新有效期比较。取提交时间，各平台和重跑都相同；它早于
+          # 升级接口给出的发布时间，所以能在应用内更新到的版本，装好后一定能用。
+          # 手动运行的构建没有这个时间，不受限制。
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            LUBOBAO_RELEASED_AT="$(git log -1 --format=%ct)"
+            export LUBOBAO_RELEASED_AT
+          fi
           npx tauri build "${args[@]}"
 
       # 打包文件名改成 ASCII，便于放到下载站和 CDN。更新包和 .sig 一起改名：签名针对文件内容，

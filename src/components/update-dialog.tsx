@@ -25,6 +25,7 @@ import {
   type UpdateInstallMode,
   type UpdateProgress,
 } from "@/lib/api";
+import { buyLicense, useLicense } from "@/lib/license";
 import { Markdown } from "@/pages/settings/markdown";
 
 /** 启动后多久自动检查一次。 */
@@ -141,7 +142,8 @@ export async function checkForUpdates({ manual }: { manual: boolean }) {
     if (manual) void installReadyUpdate();
     return;
   }
-  if (flow.step === "available" && manual) {
+  // 要续费的重新检查：可能刚续过费。
+  if (flow.step === "available" && flow.install !== "renew" && manual) {
     openUpdateDialog();
     return;
   }
@@ -352,9 +354,48 @@ function UpdateContent({ flow: current }: { flow: VisibleUpdateFlow }) {
   );
 }
 
+/** 这个版本在更新有效期之后发布：不提供下载。 */
+function RenewStep({ update }: { update: UpdateInfo }) {
+  const { status } = useLicense();
+  const until = status?.updatesUntil ? new Date(status.updatesUntil * 1000).toLocaleDateString("zh-CN") : null;
+  return (
+    <>
+      <div className="text-(length:--text-dense)">
+        <p className="m-0 font-medium">续费后可更新</p>
+        <p className="m-0 mt-0.5 text-muted-foreground">
+          {until ? `更新有效期到 ${until}，这个版本发布在那之后。` : "这个版本在更新有效期之后发布。"}
+          {status?.freeReason === "updatesExpired" ? "" : "现在的版本可以一直用。"}
+          续费后再点「检查更新」。
+        </p>
+      </div>
+      <DialogFooter>
+        {!update.mandatory && (
+          <Button type="button" variant="ghost" onClick={() => skipVersion(update.version)}>
+            跳过此版本
+          </Button>
+        )}
+        <Button type="button" variant="outline" onClick={later}>
+          稍后
+        </Button>
+        <Button
+          type="button"
+          onClick={() => {
+            buyLicense();
+            later();
+          }}
+        >
+          续费
+          <ExternalLink aria-hidden />
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 function UpdateStep({ flow: current }: { flow: VisibleUpdateFlow }) {
   switch (current.step) {
     case "available":
+      if (current.install === "renew") return <RenewStep update={current.update} />;
       if (current.install === "manual") {
         return (
           <>

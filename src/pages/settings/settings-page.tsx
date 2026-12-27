@@ -87,9 +87,11 @@ function SettingsGroup({ group, ctx }: { group: FormGroupId; ctx: SettingsContro
 interface SettingsPageProps {
   /** 从别处跳过来时要打开的分组（页面保活，按 seq 应用）。 */
   focusGroup?: FocusRequest<SettingsGroupId> | null;
+  /** 打开「试用结束后保留的直播间」；自动录制的不超过免费版数量时没有。 */
+  onChooseRooms?: () => void;
 }
 
-export function SettingsPage({ focusGroup }: SettingsPageProps) {
+export function SettingsPage({ focusGroup, onChooseRooms }: SettingsPageProps) {
   const [group, setGroup] = useState<GroupId>(() => focusGroup?.value ?? "record");
   const { controller, loadError, reload, refresh, loadId } = useSettings();
 
@@ -119,7 +121,7 @@ export function SettingsPage({ focusGroup }: SettingsPageProps) {
   if (group === "components") {
     body = <ComponentsSection ctx={controller} />;
   } else if (group === "license") {
-    body = <LicenseSection />;
+    body = <LicenseSection onChooseRooms={onChooseRooms} />;
   } else if (group === "about") {
     body = <AboutSection ctx={controller} />;
   } else if (controller) {

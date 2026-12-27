@@ -142,12 +142,14 @@ pub struct UpdateInfo {
     pub mandatory: bool,
 }
 
-/// 安装方式：`auto` 可以应用内下载安装；`manual` 只能到官网下载（Linux 的 deb 等）。
+/// 安装方式：`auto` 可以应用内下载安装；`manual` 只能到官网下载（Linux 的 deb 等）；`renew`
+/// 表示这个版本在更新有效期之后发布，续费后才提供下载。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallMode {
     Auto,
     Manual,
+    Renew,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -492,6 +494,14 @@ fn download_url_allowed(url: &tauri::Url, debug: bool) -> bool {
     url.scheme() == "https" || (debug && url.scheme() == "http")
 }
 
+/// 这个更新是否要续费才能用。服务端没给发布时间时无法判断，照常提供。
+async fn needs_renewal(app: &tauri::AppHandle, update: &Update) -> bool {
+    match update.date {
+        Some(date) => crate::licensing::tauri_glue::needs_renewal(app, date.unix_timestamp()).await,
+        None => false,
+    }
+}
+
 /// 整理检查得到的更新，准备下载：地址必须是 https；去掉总时限（只保留读超时）；不把客户端
 /// ID 发给下载服务器（dl.xiaofany.cn），它只用于升级接口的灰度。
 fn prepare_download(mut update: Update) -> Result<Update, UpdateError> {
@@ -528,6 +538,15 @@ pub async fn check_update(app: tauri::AppHandle) -> Result<UpdateCheck, UpdateEr
                 {
                     *downloaded = None;
                 }
+            }
+            // 要续费的不记下来，[`download_update`] 就没有可下载的。
+            if needs_renewal(&app, &update).await {
+                *lock(&state.pending) = None;
+                *lock(&state.downloaded) = None;
+                return Ok(UpdateCheck::Available {
+                    update: info,
+                    install: InstallMode::Renew,
+                });
             }
             *lock(&state.pending) = Some(Found { update, fallbacks });
             Ok(UpdateCheck::Available {

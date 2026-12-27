@@ -1491,6 +1491,16 @@ function mockLicense(name: string | null, now: number): LicenseStatus {
       return { ...base, ...activated, plan: "free", freeReason: "expired", expiresAt: seconds - day, roomLimit: 3 };
     case "clock":
       return { ...base, ...activated, plan: "free", freeReason: "clockChanged", expiresAt: seconds + 9 * day, roomLimit: 3 };
+    case "outdated":
+      return {
+        ...base,
+        ...activated,
+        plan: "free",
+        freeReason: "updatesExpired",
+        expiresAt: seconds + 30 * day,
+        updatesUntil: seconds - 10 * day,
+        roomLimit: 3,
+      };
     case "none":
       return base;
     default:
@@ -1539,10 +1549,11 @@ export function createMockBackend(): Backend {
   }, 1000);
 
   // 假授权：?license= 选择状态（调试面板可切换）。只有免费版等有上限的状态会拦截操作。
-  let license: LicenseStatus = mockLicense(new URLSearchParams(window.location.search).get("license"), now);
+  const licenseScenario = new URLSearchParams(window.location.search).get("license");
+  let license: LicenseStatus = mockLicense(licenseScenario, now);
   const licenseChannel = new Channel<LicenseStatus>();
   const roomLimitChannel = new Channel<RoomLimitState>();
-  let roomLimit: RoomLimitState = { paused: [], pending: [] };
+  let roomLimit: RoomLimitState = { paused: [], pending: [], keep: [], intro: licenseScenario === "upgrade" };
   const recordsAutomatically = (task: TaskSnapshot) => task.monitoring === "enabled" && !task.notifyOnly;
   function setLicense(next: LicenseStatus) {
     license = next;
@@ -1555,13 +1566,15 @@ export function createMockBackend(): Backend {
     const setMonitoringState = (id: TaskId, monitoring: Monitoring) => patchTask(id, { monitoring, live: { state: "unknown" } });
     if (license.plan !== "free") {
       for (const id of roomLimit.paused) setMonitoringState(id, "enabled");
-      roomLimit = { paused: [], pending: [] };
+      roomLimit = { ...roomLimit, paused: [], pending: [] };
     } else if (license.freeReason !== "undetermined") {
-      const ranked = tasks.filter(recordsAutomatically).sort((a, b) => Number(isActive(b.record)) - Number(isActive(a.record)) || a.id - b.id);
+      const rank = (task: TaskSnapshot) => (roomLimit.keep.includes(task.id) ? 0 : isActive(task.record) ? 1 : 2);
+      const ranked = tasks.filter(recordsAutomatically).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
       const excess = ranked.slice(max);
       const idle = excess.filter((task) => !isActive(task.record)).map((task) => task.id);
       for (const id of idle) setMonitoringState(id, "paused");
       roomLimit = {
+        ...roomLimit,
         paused: [...roomLimit.paused, ...idle],
         pending: excess.filter((task) => isActive(task.record)).map((task) => task.id),
       };
@@ -2071,6 +2084,11 @@ export function createMockBackend(): Backend {
 
     getLicenseStatus: () => Promise.resolve(license),
     getRoomLimit: () => Promise.resolve(roomLimit),
+    async finishLicenseIntro(keep) {
+      await delay(200);
+      roomLimit = { ...roomLimit, intro: false, keep: keep ?? roomLimit.keep };
+      roomLimitChannel.emit(roomLimit);
+    },
     getDeviceName: () => Promise.resolve("书房的电脑"),
     // 演示：输入错误码（例如 device_limit）得到对应的失败，其他内容都能激活。
     async activateLicense(code) {
@@ -2229,7 +2247,9 @@ export function createMockBackend(): Backend {
       await delay(800);
       if (updateMode === "network") throw { kind: "network", message: "无法连接更新服务器：连接超时" } satisfies UpdateError;
       if (updateMode === "none") return { status: "upToDate", currentVersion: "0.1.0" };
-      return { status: "available", update: mockUpdateInfo(), install: updateMode === "manual" ? "manual" : "auto" };
+      const ended = license.updatesUntil !== null && license.updatesUntil < Date.now() / 1000;
+      const install = ended ? "renew" : updateMode === "manual" ? "manual" : "auto";
+      return { status: "available", update: mockUpdateInfo(), install };
     },
     async downloadUpdate() {
       if (updateDownloaded) return;

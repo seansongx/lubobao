@@ -406,3 +406,57 @@ fn deleted_rooms_are_forgotten() {
     world.gate.on_task_event(&TaskEvent::Removed(vec![4]));
     assert!(world.paused().is_empty());
 }
+
+#[test]
+fn chosen_rooms_are_kept_even_over_recording_ones() {
+    let world = World::with(5);
+    // 5 不在前三个，9 不存在；选择本身不暂停任何直播间。
+    world.gate.finish_intro(&world.tasks, Some(&[5, 4, 9]));
+    assert_eq!(world.enabled().len(), 5);
+    let world = world.reopen();
+    assert_eq!(World::ids(&world.gate.saved().keep), [4, 5]);
+
+    world.record(2);
+    world.record(3);
+    world.gate.reconcile(&world.tasks, FREE);
+    // 留下 4、5 和正在录的 2；3 录完再暂停。
+    assert_eq!(world.paused(), [1]);
+    assert_eq!(world.pending(), [3]);
+    world.stop(3);
+    world.offline(3);
+    assert_eq!(world.enabled(), [2, 4, 5]);
+}
+
+#[test]
+fn at_most_three_rooms_can_be_chosen_and_deleted_ones_are_forgotten() {
+    let world = World::with(5);
+    world.gate.finish_intro(&world.tasks, Some(&[5, 4, 3, 2]));
+    assert_eq!(World::ids(&world.gate.saved().keep), [3, 4, 5]);
+    // 只关掉说明页时保留原来的选择。
+    world.gate.finish_intro(&world.tasks, None);
+    assert_eq!(World::ids(&world.gate.saved().keep), [3, 4, 5]);
+    world.gate.on_task_event(&TaskEvent::Removed(vec![4]));
+    assert_eq!(World::ids(&world.gate.saved().keep), [3, 5]);
+}
+
+#[test]
+fn intro_is_decided_once_and_shown_until_closed() {
+    let world = World::with(4);
+    world.gate.decide_intro(&world.tasks);
+    assert_eq!(world.gate.saved().intro, Some(true));
+    let world = world.reopen();
+    world.gate.decide_intro(&world.tasks);
+    assert_eq!(world.gate.saved().intro, Some(true));
+    world.gate.finish_intro(&world.tasks, None);
+    let world = world.reopen();
+    world.gate.decide_intro(&world.tasks);
+    assert_eq!(world.gate.saved().intro, Some(false));
+    assert_eq!(world.enabled().len(), 4);
+
+    // 新用户之后加到 3 个以上，也不再显示。
+    let world = World::with(3);
+    world.gate.decide_intro(&world.tasks);
+    world.add(NONE, false).unwrap();
+    world.gate.decide_intro(&world.tasks);
+    assert_eq!(world.gate.saved().intro, Some(false));
+}

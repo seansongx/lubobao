@@ -71,11 +71,22 @@ fn rejected(status: u16, code: &str) -> (u16, String) {
 }
 
 fn open_at(dir: &Path, server: &FakeServer, now: i64) -> LicenseManager {
+    open_released(dir, server, now, None)
+}
+
+/// `released_at` 是本版本的发布时间。
+fn open_released(
+    dir: &Path,
+    server: &FakeServer,
+    now: i64,
+    released_at: Option<i64>,
+) -> LicenseManager {
     let config = Config {
         base: server.base.clone(),
         keys: keys(),
         dir: dir.to_path_buf(),
         app_version: "1.0.0".into(),
+        released_at,
     };
     LicenseManager::with_device(config, Some(fixture("device")), now, Box::new(|_| {}))
 }
@@ -309,4 +320,44 @@ async fn builds_without_a_public_key_stay_offline_and_unlimited() {
         "not_configured"
     );
     assert!(server.actions().is_empty());
+}
+
+#[test]
+fn versions_released_after_the_update_period_are_treated_as_free() {
+    /// `entitled` 样本的更新有效期。
+    const UNTIL: i64 = 1_830_000_000;
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start(vec![]);
+    save(dir.path(), "entitled");
+    for (released_at, plan, reason) in [
+        (Some(UNTIL - 1), Plan::Licensed, None),
+        (Some(UNTIL), Plan::Licensed, None),
+        (
+            Some(UNTIL + 1),
+            Plan::Free,
+            Some(FreeReason::UpdatesExpired),
+        ),
+        // 自行编译的没有发布时间。
+        (None, Plan::Licensed, None),
+    ] {
+        let manager = open_released(dir.path(), &server, NOW, released_at);
+        let status = manager.status(NOW);
+        assert_eq!((status.plan, status.free_reason), (plan, reason));
+        assert_eq!(status.updates_until, Some(UNTIL));
+    }
+
+    let manager = open_at(dir.path(), &server, NOW);
+    assert!(!manager.needs_renewal(UNTIL - 1));
+    assert!(!manager.needs_renewal(UNTIL));
+    assert!(manager.needs_renewal(UNTIL + 1));
+
+    // 没有更新有效期的授权、试用和没有授权的，都不限制更新。
+    for name in ["license", "trial"] {
+        save(dir.path(), name);
+        let manager = open_released(dir.path(), &server, NOW, Some(i64::MAX));
+        assert_ne!(manager.status(NOW).plan, Plan::Free, "{name}");
+        assert!(!manager.needs_renewal(i64::MAX), "{name}");
+    }
+    fs::remove_file(dir.path().join(LICENSE_FILE)).unwrap();
+    assert!(!open_at(dir.path(), &server, NOW).needs_renewal(i64::MAX));
 }

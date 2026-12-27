@@ -3,15 +3,24 @@
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 
-import { api, BUY_URL, type LicenseStatus, type RoomLimitState } from "@/lib/api";
+import { api, BUY_URL, REPO_URL, type LicenseStatus, type RoomLimitState } from "@/lib/api";
 
 interface LicenseStore {
   /** null 表示还没读到。 */
   status: LicenseStatus | null;
   rooms: RoomLimitState;
+  /** 从授权页打开了「试用结束后保留的直播间」。 */
+  choosing: boolean;
 }
 
-let store: LicenseStore = { status: null, rooms: { paused: [], pending: [] } };
+/** 免费版最多自动录制几个，与 Rust 的 FREE_ROOMS 一致。 */
+export const FREE_ROOMS = 3;
+
+let store: LicenseStore = {
+  status: null,
+  rooms: { paused: [], pending: [], keep: [], intro: null },
+  choosing: false,
+};
 const listeners = new Set<() => void>();
 let started = false;
 
@@ -63,6 +72,14 @@ export function setLicenseStatus(status: LicenseStatus) {
   patch({ status });
 }
 
+export function openRoomChoice() {
+  patch({ choosing: true });
+}
+
+export function closeRoomChoice() {
+  patch({ choosing: false });
+}
+
 /** 提示里的「输入激活码」要跳到设置，提示不在组件里，由 App 登记跳转。 */
 let openLicense: () => void = () => undefined;
 
@@ -70,10 +87,20 @@ export function registerOpenLicense(open: () => void) {
   openLicense = open;
 }
 
-export function buyLicense() {
-  api.openUrl(BUY_URL).catch((error: unknown) => {
+function openLink(url: string) {
+  api.openUrl(url).catch((error: unknown) => {
     toast.error("无法打开链接", { description: String(error) });
   });
+}
+
+/** 购买和续费是同一个页面。 */
+export function buyLicense() {
+  openLink(BUY_URL);
+}
+
+/** 旧版只有 GitHub 会一直留着。 */
+export function openOldVersions() {
+  openLink(`${REPO_URL}/releases`);
 }
 
 /** 超出自动录制数量的提示，带「输入激活码」和「购买」。 */

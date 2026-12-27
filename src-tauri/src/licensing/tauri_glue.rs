@@ -7,8 +7,8 @@ use std::time::Duration;
 use tauri::{Emitter, Manager, State};
 
 use super::rooms::{Limit, RoomGate, Saved};
-use super::{Config, LicenseError, LicenseManager, LicenseStatus, device, now_secs};
-use crate::tasks::{TaskEvent, TaskManager};
+use super::{Config, LicenseError, LicenseManager, LicenseStatus, Plan, device, now_secs};
+use crate::tasks::{TaskEvent, TaskId, TaskManager};
 
 /// 授权状态变化，载荷为 [`LicenseStatus`]。
 pub const LICENSE_EVENT: &str = "license-changed";
@@ -20,6 +20,19 @@ const TICK: Duration = Duration::from_secs(600);
 
 /// 启动后第一次联网核对做完之前，不暂停也不恢复直播间：本地授权过期时，联网续期就能恢复。
 static CHECKED: AtomicBool = AtomicBool::new(false);
+
+/// 这个时间（Unix 秒）发布的版本是否要续费才能用。要续费时先联网核对一次：可能刚续过费，
+/// 本地还是旧的有效期。
+pub async fn needs_renewal(app: &tauri::AppHandle, released_at: i64) -> bool {
+    let licenses = Arc::clone(&app.state::<Arc<LicenseManager>>());
+    if !licenses.needs_renewal(released_at) {
+        return false;
+    }
+    if licenses.sync(now_secs()).await.is_ok() {
+        reconcile(app).await;
+    }
+    licenses.needs_renewal(released_at)
+}
 
 /// 当前的数量上限。
 pub fn limit(app: &tauri::AppHandle) -> Limit {
@@ -71,6 +84,12 @@ pub fn init(app: &tauri::AppHandle) -> tauri::Result<()> {
         }),
     ));
     app.manage(Arc::clone(&manager));
+    // 没有内置公钥的构建不限制数量，留到以后有授权的版本再判断。
+    if manager.status(now_secs()).plan != Plan::NotConfigured
+        && let Some(tasks) = app.try_state::<Arc<TaskManager>>()
+    {
+        app.state::<Arc<RoomGate>>().decide_intro(&tasks);
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -94,6 +113,20 @@ pub fn get_license_status(licenses: Licenses<'_>) -> LicenseStatus {
 #[tauri::command]
 pub fn get_room_limit(gate: State<'_, Arc<RoomGate>>) -> Saved {
     gate.saved()
+}
+
+/// 关掉老用户说明页，或在授权页改了保留的直播间。`keep` 为空表示没有选，保持原样。
+#[tauri::command]
+pub async fn finish_license_intro(
+    app: tauri::AppHandle,
+    keep: Option<Vec<TaskId>>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Arc<RoomGate>>()
+            .finish_intro(&app.state::<Arc<TaskManager>>(), keep.as_deref());
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// 激活时默认填的设备名。

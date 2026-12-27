@@ -15,7 +15,7 @@ import type { Platform, WindowMaterial } from "@/lib/platform";
 
 export type Theme = "light" | "dark";
 export type TasksScenario = "empty" | "fail";
-export type LicenseScenario = "licensed" | "free" | "offline" | "expired" | "clock" | "none";
+export type LicenseScenario = "licensed" | "free" | "offline" | "expired" | "clock" | "outdated" | "upgrade" | "none";
 
 /** 示例授权状态（mock-api.ts 的 mockLicense），不选时是试用中。 */
 export const licenseNames: Record<LicenseScenario, string> = {
@@ -24,6 +24,8 @@ export const licenseNames: Record<LicenseScenario, string> = {
   offline: "未联网",
   expired: "已过期",
   clock: "时间变动",
+  outdated: "更新到期",
+  upgrade: "老用户",
   none: "未启用",
 };
 

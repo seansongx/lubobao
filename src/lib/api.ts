@@ -368,8 +368,8 @@ export interface UpdateInfo {
   mandatory: boolean;
 }
 
-/** auto：可以应用内下载安装；manual：只能到官网下载（Linux deb 等）。 */
-export type UpdateInstallMode = "auto" | "manual";
+/** auto：可以应用内下载安装；manual：只能到官网下载（Linux deb 等）；renew：在更新有效期之后发布，续费后才能下载。 */
+export type UpdateInstallMode = "auto" | "manual" | "renew";
 
 export type UpdateCheck =
   | { status: "upToDate"; currentVersion: string }
@@ -391,7 +391,7 @@ export const BUY_URL = "https://xiaofany.com/buy/lubobao";
 
 /** notConfigured：这个构建没有内置公钥，不做任何限制。 */
 export type LicensePlan = "notConfigured" | "licensed" | "trial" | "free";
-export type FreeReason = "undetermined" | "noLicense" | "expired" | "clockChanged" | "unknownKey";
+export type FreeReason = "undetermined" | "noLicense" | "expired" | "clockChanged" | "unknownKey" | "updatesExpired";
 
 /** 时间都是 Unix 秒。 */
 export interface LicenseStatus {
@@ -417,6 +417,10 @@ export interface LicenseError {
 export interface RoomLimitState {
   paused: TaskId[];
   pending: TaskId[];
+  /** 用户选的、降为免费版后优先保留的。 */
+  keep: TaskId[];
+  /** true 时显示老用户说明页；null 表示还没判断。 */
+  intro: boolean | null;
 }
 
 // ---- 录像库（src-tauri/src/library） ----
@@ -641,6 +645,8 @@ export interface Backend {
 
   getLicenseStatus(): Promise<LicenseStatus>;
   getRoomLimit(): Promise<RoomLimitState>;
+  /** 关掉老用户说明页；keep 不为 null 时记下试用结束后保留的直播间。 */
+  finishLicenseIntro(keep: TaskId[] | null): Promise<void>;
   /** 系统里的设备名，激活时默认填它。 */
   getDeviceName(): Promise<string>;
   /** 以下三个失败时以 LicenseError reject。 */
@@ -737,6 +743,7 @@ const tauriBackend: Backend = {
 
   getLicenseStatus: () => invoke("get_license_status"),
   getRoomLimit: () => invoke("get_room_limit"),
+  finishLicenseIntro: (keep) => invoke("finish_license_intro", { keep }),
   getDeviceName: () => invoke("get_device_name"),
   activateLicense: (code, deviceName) => invoke("activate_license", { code, deviceName }),
   refreshLicense: () => invoke("refresh_license"),

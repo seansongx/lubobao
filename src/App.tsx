@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppSidebar } from "@/components/app-sidebar";
 import { useAppShortcuts } from "@/components/app-shortcuts";
 import type { FocusRequest, Navigate, SettingsGroupId, TaskFocusRequest } from "@/components/navigation";
+import { autoRecordingRooms, LicenseIntroDialog } from "@/components/license-intro-dialog";
 import { PageSlot } from "@/components/page-activity";
 import { DesktopDialogs } from "@/components/desktop-dialogs";
 import { SelectionMenu } from "@/components/selection-menu";
@@ -11,7 +12,7 @@ import { UpdateDialog } from "@/components/update-dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
-import { registerOpenLicense, toastRoomLimit } from "@/lib/license";
+import { FREE_ROOMS, openRoomChoice, registerOpenLicense, toastRoomLimit } from "@/lib/license";
 import { useTaskList } from "@/lib/use-backend";
 import { ActivityPage } from "@/pages/activity/activity-page";
 import { LibraryPage } from "@/pages/library/library-page";
@@ -80,6 +81,8 @@ export default function App() {
     [taskList.tasks],
   );
 
+  const overFreeRooms = useMemo(() => autoRecordingRooms(taskList.tasks ?? []).length > FREE_ROOMS, [taskList.tasks]);
+
   const renderPage = (id: PageId) => {
     switch (id) {
       case "rooms":
@@ -97,7 +100,7 @@ export default function App() {
       case "activity":
         return <ActivityPage onNavigate={navigate} focusTask={activityFocus} />;
       case "settings":
-        return <SettingsPage focusGroup={settingsFocus} />;
+        return <SettingsPage focusGroup={settingsFocus} onChooseRooms={overFreeRooms ? openRoomChoice : undefined} />;
     }
   };
 
@@ -127,6 +130,7 @@ export default function App() {
       <SelectionMenu />
       <DesktopDialogs recordingCount={recordingCount} />
       <UpdateDialog />
+      <LicenseIntroDialog tasks={taskList.tasks} />
       {/* 顶部居中，避免遮住详情面板底部的操作按钮和批量操作条。 */}
       <Toaster position="top-center" />
     </TooltipProvider>

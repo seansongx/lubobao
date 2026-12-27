@@ -6,6 +6,8 @@
 //! 降级时不能打断录制，所以超额的分两种：没在录的立即暂停（[`Saved::paused`]），正在录的等这场
 //! 下播后再暂停（[`Saved::pending`]）。两者都存在 `room-limit.json`，重启后继续；用户自己暂停的
 //! 不在里面，重新激活时不会动。
+//!
+//! 老用户升级后会看到一次说明页（[`Saved::intro`]），可以提前选好到期后保留哪几个（[`Saved::keep`]）。
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -14,7 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use super::{FreeReason, LicenseStatus, Plan, write_atomic};
+use super::{FREE_ROOMS, FreeReason, LicenseStatus, Plan, write_atomic};
 use crate::platforms::{LiveInfo, Quality};
 use crate::tasks::{
     AddTaskInput, CommandError, CommandResult, ErrorKind, LiveState, Monitoring, RecordState,
@@ -58,6 +60,10 @@ impl Limit {
 pub struct Saved {
     pub paused: BTreeSet<TaskId>,
     pub pending: BTreeSet<TaskId>,
+    /// 用户选的、降级后优先保留的直播间。
+    pub keep: BTreeSet<TaskId>,
+    /// 是否要显示老用户说明页。`None` 表示还没判断过，只在第一次启动带授权的版本时判断。
+    pub intro: Option<bool>,
 }
 
 type Listener = Box<dyn Fn(&Saved) + Send + Sync>;
@@ -122,6 +128,33 @@ impl RoomGate {
 
     pub fn saved(&self) -> Saved {
         lock(&self.saved).clone()
+    }
+
+    /// 第一次启动带授权的版本时，已有的自动录制直播间超过免费版数量，就要显示说明页。
+    pub fn decide_intro(&self, tasks: &TaskManager) {
+        let _serial = lock(&self.serial);
+        let mut next = self.saved();
+        if next.intro.is_none() {
+            let used = tasks.list().iter().filter(|task| counts(task)).count();
+            next.intro = Some(used > FREE_ROOMS as usize);
+            self.save(next);
+        }
+    }
+
+    /// 关掉说明页；`keep` 有值时记下选择。多出的编号忽略，不会立即暂停任何直播间。
+    pub fn finish_intro(&self, tasks: &TaskManager, keep: Option<&[TaskId]>) {
+        let _serial = lock(&self.serial);
+        let mut next = self.saved();
+        next.intro = Some(false);
+        if let Some(keep) = keep {
+            next.keep = keep
+                .iter()
+                .copied()
+                .filter(|id| tasks.get(*id).is_some())
+                .take(FREE_ROOMS as usize)
+                .collect();
+        }
+        self.save(next);
     }
 
     fn save(&self, next: Saved) {
@@ -276,6 +309,7 @@ impl RoomGate {
                 let mut saved = self.saved();
                 saved.paused.retain(|id| !ids.contains(id));
                 saved.pending.retain(|id| !ids.contains(id));
+                saved.keep.retain(|id| !ids.contains(id));
                 self.save(saved);
                 false
             }
@@ -325,8 +359,8 @@ impl RoomGate {
             }
         }
         if kept.len() > limit.max {
-            // 稳定排序：正在录的在前，其余仍按添加时间。
-            kept.sort_by_key(|task| !in_session(task));
+            // 稳定排序：用户选过的在前，其次是正在录的，其余仍按添加时间。
+            kept.sort_by_key(|task| (!next.keep.contains(&task.id), !in_session(task)));
             for task in kept.split_off(limit.max) {
                 if in_session(task) {
                     next.pending.insert(task.id);

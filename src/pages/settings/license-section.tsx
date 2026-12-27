@@ -19,7 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, type FreeReason, type LicenseStatus } from "@/lib/api";
-import { buyLicense, setLicenseStatus, useLicense } from "@/lib/license";
+import { buyLicense, openOldVersions, setLicenseStatus, useLicense } from "@/lib/license";
 import { FieldRow, SettingsCard } from "@/pages/settings/fields";
 
 const planLabels: Record<LicenseStatus["plan"], string> = {
@@ -35,6 +35,7 @@ const freeReasons: Record<FreeReason, string> = {
   expired: "超过 30 天没有联网核对授权，联网后恢复",
   clockChanged: "系统时间有变动，联网核对后恢复",
   unknownKey: "当前版本认不出这份授权，更新录播宝后恢复",
+  updatesExpired: "这个版本在更新有效期之后发布，续费或装回旧版后恢复",
 };
 
 /** 服务端和本机的错误码；没列出的显示原来的说明。 */
@@ -57,6 +58,9 @@ function describe(error: unknown): string {
   return (code && errorText[code]) || message || String(error);
 }
 
+/** 更新有效期剩这么久（秒）时开始显示「续费」。 */
+const RENEW_AHEAD = 30 * 86_400;
+
 function formatDay(seconds: number): string {
   return new Date(seconds * 1000).toLocaleDateString("zh-CN");
 }
@@ -74,10 +78,16 @@ function planDescription(status: LicenseStatus): string | undefined {
   }
 }
 
-export function LicenseSection() {
-  const { status } = useLicense();
+interface LicenseSectionProps {
+  /** 自动录制的直播间超过免费版数量时才有。 */
+  onChooseRooms?: () => void;
+}
+
+export function LicenseSection({ onChooseRooms }: LicenseSectionProps) {
+  const { status, rooms } = useLicense();
   if (!status) return <p className="m-0 px-1 text-muted-foreground">正在读取授权…</p>;
   const activated = status.codeTail !== null;
+  const renewable = status.updatesUntil !== null && status.updatesUntil - Date.now() / 1000 < RENEW_AHEAD;
   return (
     <>
       <SettingsCard title="授权">
@@ -88,12 +98,34 @@ export function LicenseSection() {
         <FieldRow label="自动录制的直播间" description="「仅通知」和已暂停的不占数量">
           <span className="tabular-nums">{status.roomLimit === null ? "不限" : `最多 ${status.roomLimit} 个`}</span>
         </FieldRow>
+        {status.plan === "trial" && onChooseRooms && (
+          <FieldRow
+            label="试用结束后保留的直播间"
+            description={rooms.keep.length > 0 ? `已选 ${rooms.keep.length} 个` : "没选时，优先保留正在录制的，其次是添加早的"}
+          >
+            <Button type="button" variant="outline" size="sm" onClick={onChooseRooms}>
+              选择
+            </Button>
+          </FieldRow>
+        )}
         {activated && (
           <>
             <FieldRow label="更新有效期" description="到期后，有效期内发布的版本可以一直用">
               <span className="tabular-nums">
                 {status.updatesUntil === null ? "不限" : `到 ${formatDay(status.updatesUntil)}`}
               </span>
+              {status.freeReason === "updatesExpired" && (
+                <Button type="button" variant="outline" size="sm" onClick={openOldVersions}>
+                  下载旧版
+                  <ExternalLink aria-hidden />
+                </Button>
+              )}
+              {renewable && (
+                <Button type="button" variant="outline" size="sm" onClick={buyLicense}>
+                  续费
+                  <ExternalLink aria-hidden />
+                </Button>
+              )}
             </FieldRow>
             <FieldRow label="激活码">
               <span className="tabular-nums select-text">尾号 {status.codeTail}</span>

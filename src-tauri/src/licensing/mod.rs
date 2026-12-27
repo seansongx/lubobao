@@ -32,6 +32,10 @@ const PUBLIC_KEYS: &[&str] = &[];
 /// 调试构建用来换成本地服务的环境变量，公钥要和那个服务的签名密钥对应。
 const API_BASE_ENV: &str = "LUBOBAO_API_BASE";
 const PUBLIC_KEY_ENV: &str = "LUBOBAO_LICENSE_PUBKEY";
+/// 本版本的发布时间（Unix 秒），由 release.yml 在推送 `v*` 标签的构建里设置，编译进程序。自行编译
+/// 的没有，不受更新有效期限制。调试构建也可以在运行时设置。
+const RELEASED_AT_ENV: &str = "LUBOBAO_RELEASED_AT";
+const RELEASED_AT: Option<&str> = option_env!("LUBOBAO_RELEASED_AT");
 
 const LICENSE_FILE: &str = "license";
 const STATE_FILE: &str = "license-state.json";
@@ -79,6 +83,8 @@ pub enum FreeReason {
     ClockChanged,
     /// 授权文件是用新密钥签的，需要更新软件。
     UnknownKey,
+    /// 本版本在更新有效期之后发布，需要续费或装回旧版。
+    UpdatesExpired,
 }
 
 /// 给界面显示的授权状态。
@@ -162,6 +168,7 @@ pub struct Config {
     keys: Vec<PublicKey>,
     pub dir: PathBuf,
     pub app_version: String,
+    released_at: Option<i64>,
 }
 
 impl Config {
@@ -183,6 +190,10 @@ impl Config {
             keys,
             dir,
             app_version,
+            released_at: from_env(RELEASED_AT_ENV)
+                .as_deref()
+                .or(RELEASED_AT)
+                .and_then(|text| text.trim().parse().ok()),
         }
     }
 }
@@ -272,6 +283,15 @@ impl LicenseManager {
             match (&state.stored, payload) {
                 (_, Some(_)) if state.clock_changed => (Plan::Free, Some(FreeReason::ClockChanged)),
                 (_, Some(payload)) if now >= payload.exp => (Plan::Free, Some(FreeReason::Expired)),
+                // 试用文件没有更新有效期，不受影响。
+                (_, Some(payload))
+                    if self
+                        .config
+                        .released_at
+                        .is_some_and(|at| released_after(payload, at)) =>
+                {
+                    (Plan::Free, Some(FreeReason::UpdatesExpired))
+                }
                 (_, Some(payload)) => match payload.kind {
                     LicenseKind::License => (Plan::Licensed, None),
                     LicenseKind::Trial => (Plan::Trial, None),
@@ -296,6 +316,15 @@ impl LicenseManager {
             code_tail: payload.and_then(|payload| payload.tail.clone()),
             devices: state.devices,
             max_devices: payload.and_then(|payload| payload.max_devices),
+        }
+    }
+
+    /// `released_at`（Unix 秒）发布的版本是否超出了更新有效期，要续费才能用。没有正式授权时
+    /// 不限：试用和免费版可以随意更新。
+    pub fn needs_renewal(&self, released_at: i64) -> bool {
+        match &self.lock().stored {
+            Stored::Valid { payload, .. } => released_after(payload, released_at),
+            _ => false,
         }
     }
 
@@ -566,6 +595,13 @@ impl LicenseManager {
 }
 
 /// 先写临时文件再改名，中途断电不会留下半个文件。
+/// 发布时间是否晚于更新有效期；正好相等算在有效期内。
+fn released_after(payload: &Payload, released_at: i64) -> bool {
+    payload
+        .updates_until
+        .is_some_and(|until| released_at > until)
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
