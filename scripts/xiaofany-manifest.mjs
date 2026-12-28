@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 由 GitHub Release 下载下来的文件生成 xiaofany.com 发布清单（scripts/publish-xiaofany.mjs --manifest）。
+// 由 GitHub Release 下载下来的文件生成 xiaofany.com 发布清单（xf release --manifest）。
 //
 //   node scripts/xiaofany-manifest.mjs --dir <下载目录> --tag v0.1.0 --upstream-base <Release 下载地址前缀> [--out <清单路径>]
 //
