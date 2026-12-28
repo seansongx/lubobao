@@ -5,7 +5,7 @@
 //
 // 流程：在 127.0.0.1:4180 启动 Vite 开发服务器（示例数据 src/lib/mock-api.ts 只在开发构建里，正式构建不带），
 // 再用无头 Edge（或 Chrome）通过 DevTools 协议打开页面、点击、截图。状态栏的「调试」入口在截图页面里用样式隐藏。
-// 浅色，?platform=windows&ffmpeg=ready（状态栏显示 FFmpeg 可用），窗口 1280×800、两倍像素。不依赖额外的 npm 包，需要 Node 22 以上（内置 WebSocket）。
+// 浅色，?platform=windows&ffmpeg=ready&tasks=healthy（状态栏显示 FFmpeg 可用，示例数据里没有失败和重试），窗口 1280×800、两倍像素。不依赖额外的 npm 包，需要 Node 22 以上（内置 WebSocket）。
 // 浏览器路径可用环境变量 BROWSER 指定。
 
 import { spawn } from "node:child_process";
@@ -19,7 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
 const port = 4180;
 const debugPort = 9333;
-const base = `http://127.0.0.1:${port}/?platform=windows&ffmpeg=ready`;
+const base = `http://127.0.0.1:${port}/?platform=windows&ffmpeg=ready&tasks=healthy`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -174,10 +174,15 @@ const overlayCheck = `(() => {
   return [...found, ...(debug ? ["「调试」入口"] : [])].join(", ");
 })()`;
 
+// 产品截图里不出现失败、重试和需处理的记录。「失败」筛选按钮和设置说明里的字不算。
+const failureCheck = `(() => (document.body.innerText.match(/需处理|重试中|后重试|失败：/g) ?? []).join(", "))()`;
+
 async function shot(cdp, file, options = {}) {
   const { format = "png", quality } = options;
   const overlays = await cdp.evaluate(overlayCheck);
   if (overlays) throw new Error(`截图 ${file} 时页面上有不该出现的内容：${overlays}`);
+  const failures = await cdp.evaluate(failureCheck);
+  if (failures) throw new Error(`截图 ${file} 时页面上有失败状态：${failures}`);
   const clip = options.clip ? { ...options.clip, scale: 1 } : undefined;
   const result = await cdp.send("Page.captureScreenshot", { format, quality, clip, captureBeyondViewport: false });
   writeFileSync(file, Buffer.from(result.data, "base64"));

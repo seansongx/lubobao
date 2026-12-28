@@ -85,7 +85,8 @@ node docs/brand/xiaofany/capture.mjs
 
 脚本在 127.0.0.1:4180 启动 Vite 开发服务器（不占用 1420，截完自动关闭），再用无头 Edge（找不到时用 Chrome，也可用环境变量 `BROWSER` 指定）通过 DevTools 协议打开页面。示例数据 `src/lib/mock-api.ts` 只在开发构建里，正式构建打开后是空的，所以不能用 `vite preview` 截图。
 
-- 页面地址带 `?platform=windows&ffmpeg=ready`，浅色，窗口 1280×800、两倍像素。
+- 页面地址带 `?platform=windows&ffmpeg=ready&tasks=healthy`，浅色，窗口 1280×800、两倍像素。
+- `tasks=healthy` 让示例数据只有正常状态，也去掉了用真实频道名的示例；截图前脚本会检查页面上没有「需处理」「重试中」和失败记录，有就报错退出。
 - 开发构建状态栏右端的「调试」入口，脚本在截图页面里用样式隐藏，不改软件界面。
 - 页面里的时钟固定从 2026-11-22 21:37 开始走，和示例录像的文件名对得上，每次截图的日期和动态条数也一致。改了示例数据里的文件名日期，要同步改脚本的 `fixedClock`。
 - 示例数据默认会在启动约 10 秒后弹出「发现新版本」对话框，脚本打开页面后调用 `window.__lubobaoMock.setUpdate("none")` 关掉它；每次截图前还会检查页面上没有对话框、菜单、提示框、toast 和「调试」入口，有就报错退出。

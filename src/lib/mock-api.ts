@@ -17,6 +17,7 @@
 //   ?tasks=slow        任务列表延迟 1.5 秒返回（演示加载中）。
 //   ?saveDelay=1500    设置保存延迟（毫秒，默认 150），用来复现连续修改的先后顺序。
 //   ?tasks=fail        前两次读取任务列表失败（状态栏和直播间各一次，演示失败和重试）。
+//   ?tasks=healthy     没有失败、重试和提醒，也不含真实频道名；生成产品截图用（docs/brand/xiaofany/capture.mjs）。
 //   ?tasks=empty       没有直播间（演示空状态）；示例动态照旧生成，都显示为已删除的任务。
 //
 // 添加任务的演示链接（见 resolveMock）
@@ -252,7 +253,37 @@ function snapshot(id: TaskId, seed: MockSeed, createdAt: number): TaskSnapshot {
   };
 }
 
-function seedTasks(now: number): TaskSnapshot[] {
+/** ?tasks=healthy 里去掉的平台：示例主播用的是真实频道名，不能出现在产品截图里。 */
+const realNamePlatforms = new Set<Platform>([
+  "baidu", "zhihu", "maoerfm", "tiktok", "twitch", "youtube", "sooplive", "chzzk", "twitcasting", "showroom", "17live",
+]);
+
+/** 去掉失败、重试和手动停止：失败的录制改为正在录制，检测失败的改为等待开播。 */
+function healthySeeds(seeds: MockSeed[], now: number): MockSeed[] {
+  const minute = 60_000;
+  const offline: LiveState = { state: "offline", checkedAt: now - 2 * minute };
+  return seeds
+    .filter((seed) => !(seed.platform && realNamePlatforms.has(seed.platform)) && seed.anchorName !== "私密直播间")
+    .map((seed) => {
+      if (seed.record.state === "failed") {
+        return {
+          ...seed,
+          live: { state: "live", checkedAt: now - 30_000, title: "新图首通" },
+          record: {
+            state: "recording",
+            filePath: `D:\\Records\\抖音\\${seed.anchorName}\\${seed.anchorName}_2026-11-22_21-15-08_000.ts`,
+            startedAt: now - 22 * minute,
+            bytesWritten: 858_000_000,
+            bitrateKbps: 5200,
+          },
+        };
+      }
+      if (seed.live.state === "checkFailed" || seed.recordHeld) return { ...seed, live: offline, recordHeld: false };
+      return seed;
+    });
+}
+
+function seedTasks(now: number, healthy = false): TaskSnapshot[] {
   const minute = 60_000;
   const seeds: MockSeed[] = [
     {
@@ -597,7 +628,8 @@ function seedTasks(now: number): TaskSnapshot[] {
       note: "周末再开",
     },
   ];
-  return seeds.map((seed, index) => snapshot(index + 1, seed, now - (seeds.length - index) * 86_400_000));
+  const shown = healthy ? healthySeeds(seeds, now) : seeds;
+  return shown.map((seed, index) => snapshot(index + 1, seed, now - (shown.length - index) * 86_400_000));
 }
 
 const defaultSettings: Settings = {
@@ -791,7 +823,7 @@ interface ActivitySeed {
 }
 
 /** 三天的历史动态，按时间从旧到新返回。条数超过一页（50），方便检查分页。 */
-function seedActivity(tasks: TaskSnapshot[], now: number): { at: number; seed: ActivitySeed }[] {
+function seedActivity(tasks: TaskSnapshot[], now: number, healthy = false): { at: number; seed: ActivitySeed }[] {
   const byName = (name: string) => tasks.find((task) => task.anchorName === name) ?? null;
   const minute = 60_000;
   const result: { at: number; seed: ActivitySeed }[] = [];
@@ -884,7 +916,22 @@ function seedActivity(tasks: TaskSnapshot[], now: number): { at: number; seed: A
     detail: { kind: "network" },
   });
 
-  return result.sort((a, b) => a.at - b.at);
+  if (healthy) {
+    push(23, { task: byName("阿星游戏"), kind: "live_start", message: "检测到开播", detail: { title: "新图首通" } });
+    for (const [minutes, name, title] of [
+      [47, "绝地老炮", "四排上分"],
+      [26, "峡谷练习生", null],
+      [12, "星海电台", "深夜歌回"],
+    ] as const) {
+      const task = byName(name);
+      push(minutes + 1, { task, kind: "live_start", message: "检测到开播", detail: title ? { title } : {} });
+      push(minutes, { task, kind: "record_start", message: "开始录制", detail: { quality: "OD" } });
+    }
+  }
+
+  return result
+    .filter(({ seed }) => !healthy || (seed.kind !== "failure" && seed.kind !== "warning"))
+    .sort((a, b) => a.at - b.at);
 }
 
 type Handler<T> = (payload: T) => void;
@@ -1511,7 +1558,7 @@ function mockLicense(name: string | null, now: number): LicenseStatus {
 export function createMockBackend(): Backend {
   const now = Date.now();
   const tasksMode = new URLSearchParams(window.location.search).get("tasks");
-  let tasks = tasksMode === "empty" ? [] : seedTasks(now);
+  let tasks = tasksMode === "empty" ? [] : seedTasks(now, tasksMode === "healthy");
   let nextId = tasks.length + 1;
   let settings = { ...defaultSettings };
   const saveDelay = Number(new URLSearchParams(window.location.search).get("saveDelay") ?? 150) || 150;
@@ -1716,7 +1763,7 @@ export function createMockBackend(): Backend {
     return next;
   }
 
-  for (const { at, seed } of seedActivity(tasks, now)) {
+  for (const { at, seed } of seedActivity(tasks, now, tasksMode === "healthy")) {
     activity.unshift({
       id: nextActivityId++,
       at,
