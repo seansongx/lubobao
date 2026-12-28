@@ -28,7 +28,7 @@ use token::{Invalid, LicenseKind, Payload, PublicKey};
 const PRODUCT: &str = "lubobao";
 const API_BASE: &str = "https://xiaofany.com";
 /// 授权签名公钥（后台「激活码」页显示的 base64）。换密钥时新旧两把同时保留一段时间。
-const PUBLIC_KEYS: &[&str] = &[];
+const PUBLIC_KEYS: &[&str] = &["HLbXZkkIN5hXfVoH3soSI1cSsIZcyurWqUd4eE2cowU="];
 /// 调试构建用来换成本地服务的环境变量，公钥要和那个服务的签名密钥对应。
 const API_BASE_ENV: &str = "LUBOBAO_API_BASE";
 const PUBLIC_KEY_ENV: &str = "LUBOBAO_LICENSE_PUBKEY";
