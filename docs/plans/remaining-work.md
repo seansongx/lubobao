@@ -13,9 +13,9 @@
 - **WSL**：Ubuntu 24.04，用户 `sean`，可以免密码 sudo。装了 ffmpeg、Docker、libfuse2t64、Rust、Node 22，仓库在 `~/lubobao`，可以在里面构建 deb 和 AppImage。「虚拟机平台」组件要用「更新并重启」才装得上，普通重启会一直推迟。WSL 走 Windows 上的 TUN 代理，能直接访问海外站点。xdotool 模拟的点击和按键进不了 WSLg 窗口，界面操作没法自动化，只能截图（`import -window <窗口 id>`）。WSLg 没有系统托盘，桌面通知也不完整，所以 Linux 的托盘、通知和单实例要等真实 Linux 桌面。
 - **Mac mini**：用 `caffeinate` 阻止系统睡眠。装了 Rust，仓库在 `~/Code/lubobao`。系统代理是 `127.0.0.1:15732`，出口在新加坡机房，连接时有时会断在 TLS 握手，海外平台的测试要多试几次；TikTok 会弹防火墙验证页。开着系统代理时，`127.0.0.1` 的请求也会经过代理，所以有 2 个单元测试（`connection_error_includes_cause`、`platform_client_asks_for_gzip_and_decodes_it`）会失败。通过 SSH 不能截图，也不能操作界面，要用户在屏幕前做，或者打开「屏幕共享」。不经过界面添加直播间的办法：应用没运行时，用同版本的 `lubobao-cli --data-dir "$HOME/Library/Application Support/com.xiaofany.lubobao" add <链接>`。
 
-## 1. 0.3.0 发布后的检查
+## 1. 0.4.0 发布后的检查
 
-- [ ] **下一版发布后**：在 Windows 上从 0.3.0 应用内升级到下一版，确认安装钩子在真实更新中生效（钩子已在本机用 CI 打的安装包验证过，见功能地图「自动更新」一行）。
+- [ ] 在 Windows 上从 0.3.0 应用内升级到 0.4.0，确认安装钩子在真实更新中生效（钩子已在本机用 CI 打的安装包验证过，见功能地图「自动更新」一行）。
 - [ ] 在 0.3.0 安装包上复验 0.1.0 验收时修掉的 3 个问题：分段文件名、「录制结束」写明停止原因、详情里的「重新开始录制」。
 
 ## 2. macOS 实机验收（Mac mini）
@@ -62,7 +62,7 @@
 
 映客：功能地图记着 2026-11-23 实测接口不返回 `live_addr`，但这次能正常开始录制，等下播收尾后再更新平台登记。
 
-YouTube：yt-dlp 默认客户端对直播只给分开的音频流和视频流，所有 YouTube 直播间都报「没有给出可录制的 HLS 流」。`3f234e9` 加了 `mweb` 客户端后，30 秒录制测试通过（详见功能地图「YouTube 解析」）。这个修复还没发布。
+YouTube：yt-dlp 默认客户端对直播只给分开的音频流和视频流，所有 YouTube 直播间都报「没有给出可录制的 HLS 流」。`3f234e9` 加了 `mweb` 客户端后，30 秒录制测试通过（详见功能地图「YouTube 解析」）。这个修复已随 0.4.0 发布。
 
 更早的阶段结果（Mac mini，只有链接解析和 30 秒录制）：国内平台的链接解析全部通过，快手被限流；海外平台走代理时，YouTube、SOOP、CHZZK、ShowRoom、17Live 解析通过，Twitch 和 TwitCasting 重试后通过。
 
