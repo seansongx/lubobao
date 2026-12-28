@@ -1504,7 +1504,7 @@ function mockLicense(name: string | null, now: number): LicenseStatus {
     case "none":
       return base;
     default:
-      return { ...base, plan: "trial", expiresAt: seconds + 14 * day };
+      return { ...base, plan: "trial", expiresAt: seconds + 30 * day };
   }
 }
 

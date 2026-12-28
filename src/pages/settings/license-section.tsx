@@ -30,7 +30,7 @@ const planLabels: Record<LicenseStatus["plan"], string> = {
 };
 
 const freeReasons: Record<FreeReason, string> = {
-  undetermined: "还没有连上授权服务器，联网后可以试用 14 天",
+  undetermined: "还没有连上授权服务器，联网后可以试用 30 天",
   noLicense: "试用已结束",
   expired: "超过 30 天没有联网核对授权，联网后恢复",
   clockChanged: "系统时间有变动，联网核对后恢复",
