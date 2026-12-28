@@ -2,9 +2,10 @@ name: Publish to xiaofany.com
 
 # GitHub Release 人工发布后，把同一批文件发布到 xiaofany.com（R2 + 下载接口 + 应用内更新接口），
 # GitHub Release 登记为备用线路。手动触发只用于已经正式发布的 Release（草稿的 GitHub 下载地址
-# 是 404，备用线路会失效），草稿一律拒绝。发布脚本 scripts/publish-xiaofany.mjs 拷自 xiaofany.com。
-# 没有 Secret RELEASE_TOKEN 时（例如 fork）给出 notice 后跳过。另一个 job 把更新说明写进 Release 上的
-# GitHub 兜底更新清单 latest.json（不需要 RELEASE_TOKEN）。流程见 docs/specs/release.md。
+# 是 404，备用线路会失效），草稿一律拒绝。用 xiaofany.com 的命令行工具 xf 发布，每次装最新版。
+# 仓库里不存 Token：xf 用 GitHub 签发的身份换一个临时的，只有在 xiaofany.com 上允许过的仓库能换到，
+# 所以 fork 里不运行。另一个 job 把更新说明写进 Release 上的 GitHub 兜底更新清单 latest.json
+# （fork 里也运行）。流程见 docs/specs/release.md。
 on:
   release:
     types: [published]
@@ -23,40 +24,32 @@ concurrency:
 
 jobs:
   publish:
+    if: github.repository == 'seansongx/lubobao'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # 向 xiaofany.com 证明是这个仓库
     env:
       # 通过环境变量传入，不在脚本里直接展开 ${{ }}。
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       RELEASE_API: https://xiaofany.com
       RELEASE_SLUG: lubobao
     steps:
-      - name: Check token
-        id: token
-        env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        run: |
-          if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::notice::没有设置 Secret RELEASE_TOKEN，跳过发布到 xiaofany.com。"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.token.outputs.enabled == 'true'
         with:
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.token.outputs.enabled == 'true'
         with:
           node-version: 22
+
+      - name: Install xf
+        run: npm install --global @xiaofany/xf@latest --@xiaofany:registry=https://xiaofany.com/npm/
 
       # Release 的状态、渠道和更新说明一律从 GitHub 重新读取（手动触发时没有事件载荷）。
       - name: Read release
         id: release
-        if: steps.token.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -98,7 +91,6 @@ jobs:
           fi
 
       - name: Download release assets
-        if: steps.token.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -113,15 +105,12 @@ jobs:
           ls -l
 
       - name: Build manifest
-        if: steps.token.outputs.enabled == 'true'
         run: |
           node scripts/xiaofany-manifest.mjs --dir "$RUNNER_TEMP/dist" --tag "$TAG" \
             --upstream-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
 
       - name: Publish
-        if: steps.token.outputs.enabled == 'true'
         env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           CHANNEL: ${{ steps.release.outputs.channel }}
           HAS_NOTES: ${{ steps.release.outputs.has_notes }}
         run: |
@@ -132,7 +121,7 @@ jobs:
           fi
           # --skip-existing：版本已发布时视为成功（重跑安全）；--force：覆盖上次中途失败留下的草稿。
           # 续传记录含预签名上传地址，放在工作区外，不上传为 artifact。
-          node scripts/publish-xiaofany.mjs \
+          xf release \
             --manifest "$RUNNER_TEMP/dist/xiaofany-release.json" \
             --channel "$CHANNEL" "${notes_args[@]}" \
             --skip-existing --force \
@@ -141,7 +130,6 @@ jobs:
       # 发布后核对：版本接口的版本号；Tauri 升级接口对旧版本返回这个版本，签名与 Release 上的 .sig
       # 一致，下载地址的文件名也对得上（接口有 60 秒缓存，重试几次）。
       - name: Verify
-        if: steps.token.outputs.enabled == 'true'
         env:
           CHANNEL: ${{ steps.release.outputs.channel }}
         run: |
@@ -183,8 +171,8 @@ jobs:
 
   # GitHub 兜底更新清单：release.yml 生成草稿时 latest.json 还没有更新说明（正文是占位句），发布后
   # 把正文里「<!-- 以上为应用内更新说明 -->」以上的部分写进 notes 并替换 Release 上的文件。规则与上面的
-  # 「Read release」相同；占位句没换掉时失败，latest.json 保持没有 notes（仍可用）。不需要
-  # RELEASE_TOKEN，fork 里同样运行。重跑本 workflow 会重新写入。
+  # 「Read release」相同；占位句没换掉时失败，latest.json 保持没有 notes（仍可用）。
+  # fork 里同样运行。重跑本 workflow 会重新写入。
   github-latest-json:
     name: latest.json notes
     runs-on: ubuntu-24.04

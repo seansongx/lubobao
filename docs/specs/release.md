@@ -17,7 +17,7 @@ scope: 发版流程、一次性准备、出问题时的处理和应用内更新�
 
 ## 一次性准备
 
-只需要做一次。私钥和 Token 都不要提交到仓库，也不要贴到 issue、PR 或日志里。
+只需要做一次。私钥不要提交到仓库，也不要贴到 issue、PR 或日志里。
 
 ### 1. 生成应用内更新的签名密钥
 
@@ -60,19 +60,18 @@ gh secret delete TAURI_SIGNING_PRIVATE_KEY --repo seansongx/lubobao
 gh secret delete TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo seansongx/lubobao
 ```
 
-5. 发布到 xiaofany.com 的 Token 设在仓库级（publish-xiaofany.yml 在 Release 发布时运行，不经过 release 环境）：
+5. 允许这个仓库的 Actions 发布到 xiaofany.com：在仓库目录里用命令行工具 `xf` 执行一次（安装和登录见 xiaofany.com 后台「访问凭证」页）。仓库里不存 Token：publish-xiaofany.yml 每次运行时用 GitHub 签发的身份换一个临时的，所以能往这个仓库推代码的人都能发布。
 
 ```powershell
-gh secret set RELEASE_TOKEN --repo seansongx/lubobao
+xf github
 ```
 
-核对：`gh secret list --env release --repo seansongx/lubobao` 只列出两个签名 Secret；`gh secret list --repo seansongx/lubobao` 里有 `RELEASE_TOKEN`，没有签名 Secret。
+核对：`gh secret list --env release --repo seansongx/lubobao` 只列出两个签名 Secret；`gh secret list --repo seansongx/lubobao` 里没有签名 Secret；xiaofany.com 后台「访问凭证」页的「GitHub 仓库」里有这个仓库。
 
 | Secret | 位置 | 内容 | 用在 |
 | --- | --- | --- | --- |
 | `TAURI_SIGNING_PRIVATE_KEY` | 环境 `release` | `updater.key` 的完整内容 | release.yml 推送 `v*` 标签时签更新包 |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 环境 `release` | 生成密钥时设的密码 | 同上 |
-| `RELEASE_TOKEN` | 仓库 | xiaofany.com 后台「API Token」里新建的 Token，权限只勾 `release:lubobao`，建议设过期时间 | publish-xiaofany.yml |
 
 xiaofany.com 后台还要先建好软件：slug `lubobao`、框架 `tauri`，「同步到 GitHub Releases」保持关闭（备用线路由发布时登记的 GitHub 地址提供）。
 
@@ -80,7 +79,7 @@ xiaofany.com 后台还要先建好软件：slug `lubobao`、框架 `tauri`，「
 
 - 手动运行 release.yml、在 fork 里运行：不进入 release 环境，一律不签名，给出 warning，不生成更新包，其余照常打包；
 - 推送 `v*` 标签时 release 环境里缺签名私钥，或公钥还是占位符：构建直接失败，不会发出一个无法应用内更新的正式版；
-- publish-xiaofany.yml 缺 `RELEASE_TOKEN` 时给出 notice 后跳过。
+- publish-xiaofany.yml 上传到 xiaofany.com 的 job 在 fork 里不运行；本仓库没有被允许时失败，日志会提示执行 `xf github`。
 
 授权公钥：把 xiaofany.com 后台「激活码」页显示的公钥填进 `src-tauri/src/licensing/mod.rs` 的 `PUBLIC_KEYS`。没有公钥的安装包不启用授权、不限数量，所以本仓库推送 `v*` 标签时由 `scripts/check-license-key.mjs` 检查，为空或格式不对就失败；fork 不检查。换签名密钥时新旧两把同时保留一段时间，旧版本只认旧公钥。
 
@@ -97,7 +96,7 @@ xiaofany.com 后台还要先建好软件：slug `lubobao`、框架 `tauri`，「
    - 测试版勾选「Set as a pre-release」：发到 xiaofany.com 的 beta 渠道，Docker 不打 `latest`。
 4. **发布**：点「Publish release」。之后自动进行：
    - publish-xiaofany.yml：下载 Release 的全部文件并校验 `SHA256SUMS.txt`，生成发布清单（每个文件的 platform、arch、format、kind、签名和 GitHub 备用地址），上传到 xiaofany.com 并发布；然后核对 `https://xiaofany.com/api/v1/products/lubobao/latest` 的版本号，以及 Tauri 升级接口对旧版本（Windows、macOS 两种芯片、Linux）都返回这个版本和签名。
-   - publish-xiaofany.yml 的另一个 job（不需要 `RELEASE_TOKEN`）：把正文里分隔注释以上的更新说明写进 Release 上的 `latest.json`（`notes`，`pub_date` 改为当时），重新上传。正文里还是旧式占位句时失败（手动建的 Release 才会这样），`latest.json` 保持没有更新说明，仍然可用。
+   - publish-xiaofany.yml 的另一个 job（fork 里也运行）：把正文里分隔注释以上的更新说明写进 Release 上的 `latest.json`（`notes`，`pub_date` 改为当时），重新上传。正文里还是旧式占位句时失败（手动建的 Release 才会这样），`latest.json` 保持没有更新说明，仍然可用。
    - docker-latest.yml：把 `<版本>` 镜像加上 `latest`。
 5. **确认**：Actions 里两个 workflow 都成功；官网下载按钮拿到新版本；装着旧版本的录播宝在 设置 → 关于 →「检查更新」能看到新版本。
 
@@ -108,11 +107,11 @@ xiaofany.com 后台还要先建好软件：slug `lubobao`、框架 `tauri`，「
 | 情况 | 处理 |
 | --- | --- |
 | 打包失败、草稿有问题，还没发布 | 删除草稿 Release 和标签（`git push origin :refs/tags/v0.1.1`、`git tag -d v0.1.1`），修好后重新打标签。GHCR 上已推送的 `<版本>` 镜像在 GitHub 的 Packages 页面删除 |
-| 已发布到 GitHub，上传 xiaofany.com 失败 | 看 publish-xiaofany.yml 的日志，修好原因（Token 过期、占位句没换等）后手动运行该 workflow |
+| 已发布到 GitHub，上传 xiaofany.com 失败 | 看 publish-xiaofany.yml 的日志，修好原因（仓库没有被允许、占位句没换等）后手动运行该 workflow |
 | 已发布的版本有严重问题 | 在 xiaofany.com 后台**撤回**该版本：下载和应用内更新接口立即回退到上一个已发布版本，还没升级的用户不会再收到它。已经装上的用户不会被降级，尽快发布更高版本号的修复版。撤回的版本号不能再用 |
 | 同时撤回 GitHub 上的版本 | 把 GitHub Release 改回草稿或删除：`releases/latest` 只指向最新的、已发布的非预发布版本，改回草稿后兜底接口 `releases/latest/download/latest.json` 自动回到上一版的 `latest.json`（上一版没有这个文件时返回 404，应用当作接口失败）。只撤回 xiaofany.com、GitHub 仍保留时，xiaofany.com 正常期间不受影响，它故障时兜底接口仍会给出这个版本，所以有严重问题的版本两边都要撤回。不要只删 `latest.json` 而保留 Release：兜底接口会 404，而不是回到上一版；Docker `latest` 用 `docker buildx imagetools create --tag ghcr.io/seansongx/lubobao:latest ghcr.io/seansongx/lubobao:<上一版本>` 指回上一版 |
 | 私钥泄露 | 立即在 GitHub 删除 release 环境里的签名 Secret，生成新密钥、换掉 tauri.conf.json 里的公钥，发布新版本。旧版本的应用只认旧公钥，收不到新密钥签的更新，需要提示用户手动下载一次新版本 |
-| `RELEASE_TOKEN` 泄露 | 在 xiaofany.com 后台吊销并重建，更新 Secret |
+| 不再让这个仓库发布 | 在 xiaofany.com 后台「访问凭证」页的「GitHub 仓库」里移除，马上生效 |
 
 ## 应用内更新怎么工作
 
