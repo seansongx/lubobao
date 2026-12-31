@@ -7,7 +7,7 @@
 //! parameters). The recording test reads FFmpeg from `LUBOBAO_TEST_FFMPEG`
 //! or `LUBOBAO_FFMPEG`, falling back to the app's installed component under
 //! `%LOCALAPPDATA%`, and keeps the file in `HUYA_RECORD_DIR` (default: the
-//! system temp directory).
+//! system temp directory). `HUYA_RECORD_SECS` records for longer.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use lubobao_core::platforms::{
     FetchOptions, LiveInfo, PlatformAdapter, Quality, huya::HuyaAdapter,
 };
-use lubobao_core::recorder::{self, RecordOptions, RecordingRequest};
+use lubobao_core::recorder::{self, EndReason, RecordOptions, RecordingRequest};
 
 /// StreamCap README example and the ids it must resolve to.
 const README_LINK: &str = "https://www.huya.com/52333";
@@ -83,8 +83,9 @@ async fn report(
     }
 }
 
-/// Pull the first bytes of a stream and check the FLV signature.
-async fn check_flv_header(info: &LiveInfo) -> Result<(), String> {
+/// Pull a stream for five seconds: it must start as FLV and stay open. The CDN
+/// answers a wrongly signed URL with a first burst of data and then closes.
+async fn check_flv_stays_open(info: &LiveInfo) -> Result<(), String> {
     let selected = info.selected.as_ref().ok_or("no stream")?;
     let url = selected.variant.flv_url.as_deref().ok_or("no flv")?;
     let client = reqwest::Client::builder()
@@ -106,11 +107,21 @@ async fn check_flv_header(info: &LiveInfo) -> Result<(), String> {
         "     flv status={status} first={:?}",
         &chunk[..chunk.len().min(3)]
     );
-    if status.is_success() && chunk.starts_with(b"FLV") {
-        Ok(())
-    } else {
-        Err(format!("status {status}, not an FLV stream"))
+    if !status.is_success() || !chunk.starts_with(b"FLV") {
+        return Err(format!("status {status}, not an FLV stream"));
     }
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        if response
+            .chunk()
+            .await
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
+            return Err(format!("stream closed after {:?}", started.elapsed()));
+        }
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -150,7 +161,7 @@ async fn links_resolve_against_live_huya() {
             };
             match report(&adapter, &live_url, &options).await {
                 Ok(info) if info.selected.is_some() => {
-                    if let Err(error) = check_flv_header(&info).await {
+                    if let Err(error) = check_flv_stays_open(&info).await {
                         failures.push(format!("{var} {quality}: {error}"));
                     }
                 }
@@ -215,8 +226,11 @@ async fn live_room_records_thirty_seconds() {
             ..RecordOptions::default()
         },
     };
+    let record_secs = std::env::var("HUYA_RECORD_SECS")
+        .ok()
+        .map_or(35, |secs| secs.parse::<u32>().expect("HUYA_RECORD_SECS"));
     let handle = recorder::start(request, Arc::new(|_| {})).await;
-    tokio::time::sleep(Duration::from_secs(35)).await;
+    tokio::time::sleep(Duration::from_secs(record_secs.into())).await;
     let outcome = handle.stop_and_wait().await;
     println!(
         "outcome={:?} message={:?} bytes={} duration={:?} files={:?}",
@@ -227,7 +241,14 @@ async fn live_room_records_thirty_seconds() {
         outcome.files
     );
     assert_eq!(outcome.files.len(), 1, "one recording file");
-    assert!(outcome.bytes_written > 0);
+    // The recording must last until we stop it: a stream the CDN cuts after a
+    // few seconds also leaves one valid file.
+    assert_eq!(outcome.reason, EndReason::UserStopped, "ended early");
+    let duration = outcome.duration_secs.unwrap_or_default();
+    assert!(
+        duration >= f64::from(record_secs.saturating_sub(5)),
+        "recorded {duration} of {record_secs} seconds"
+    );
 
     let check = std::process::Command::new(&ffmpeg)
         .args(["-v", "error", "-i"])

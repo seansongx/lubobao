@@ -13,11 +13,15 @@
 //!   reading `ProfileRoom":{id},"sPrivateHost`.
 //! * `mp.huya.com/cache.php?m=Live&do=profileRoom&roomid={id}&showSecret=1`
 //!   gives the anchor, `realLiveStatus` and, when live, the CDN lines in
-//!   `stream.baseSteamInfoList`. The Tencent line (`TX`) is preferred; for
-//!   `TX` and `HW` the `ctype`/`fs` parameters are switched to the web ones.
+//!   `stream.baseSteamInfoList`. The Tencent line (`TX`) is preferred. The
+//!   anti-leech parameters are rebuilt with [`anti_code`] for the web player's
+//!   `ctype` (see [`api_anti_code`]); StreamGet only renames `ctype`.
 //! * Rooms whose `gameHostName` is `lol` read the streams from the web room
-//!   page instead (`stream: {"data"…,"iWebDefaultBitRate"`) and build fresh
-//!   anti-leech parameters with [`anti_code`].
+//!   page instead (`stream: {"data"…,"iWebDefaultBitRate"`), signed the same
+//!   way.
+//!
+//! The chosen stream URL is not requested before recording: with a HEAD probe
+//! on it, the CDN closed the recording that followed after a few seconds.
 //!
 //! Quality tiers come from the room's bit-rate list (`liveData.bitRateInfo`,
 //! or `vMultiStreamInfo` on the web page): the original stream first, then the
@@ -36,7 +40,7 @@ use serde_json::Value;
 use super::{
     BoxFuture, ClientCache, FetchOptions, LiveInfo, Platform, PlatformAdapter, PlatformError,
     Quality, SelectedStream, StreamVariant, classify_http_status, cookie_header,
-    fallback_variant_index, select_variant_index, user_cookie,
+    select_variant_index, user_cookie,
 };
 
 /// `BaseLiveStream._get_pc_headers` user agent, also used to pull streams.
@@ -297,19 +301,23 @@ fn choose_api_line(lines: &[Value]) -> Option<&Value> {
         .or_else(|| lines.first())
 }
 
-/// StreamGet switches `TX` and `HW` lines to the web player's parameters.
-fn web_player_query(cdn: &str, query: &str) -> String {
-    if matches!(cdn, "TX" | "HW") {
-        query
-            .replace("&ctype=tars_mp", "&ctype=huya_webh5")
-            .replace("&fs=bhct", "&fs=bgct")
-    } else {
-        query.to_string()
-    }
+/// Signed parameters for an API line. The API answers with the mini program's
+/// `ctype=tars_mp`, and `ctype` is part of the signature: renaming it without
+/// signing again, as StreamGet does, gets a 403 or a stream that closes after
+/// the first seconds. So the web player's `huya_live` is signed instead.
+fn api_anti_code(
+    query: &str,
+    stream_name: &str,
+    seed: AntiCodeSeed,
+) -> Result<String, PlatformError> {
+    let query = query
+        .replace("ctype=tars_mp", "ctype=huya_live")
+        .replace("fs=bhct", "fs=bgct");
+    anti_code(&query, stream_name, seed)
 }
 
-/// Parse a `profileRoom` API response.
-pub fn parse_profile_room(body: &str) -> Result<ProfileRoom, PlatformError> {
+/// Parse a `profileRoom` API response. `seed` signs the stream URLs.
+pub fn parse_profile_room(body: &str, seed: AntiCodeSeed) -> Result<ProfileRoom, PlatformError> {
     let json: Value = serde_json::from_str(body).map_err(|_| {
         if body.trim().is_empty() {
             PlatformError::RateLimited("虎牙接口返回空内容，可能触发风控".to_string())
@@ -385,12 +393,7 @@ pub fn parse_profile_room(body: &str) -> Result<ProfileRoom, PlatformError> {
         .ok_or_else(|| PlatformError::Parse("直播中但虎牙没有返回流地址".to_string()))?;
     let line = choose_api_line(lines).expect("non-empty list");
     let field = |key: &str| line.get(key).and_then(Value::as_str).unwrap_or_default();
-    let (cdn, stream_name, flv_base, flv_code) = (
-        field("sCdnType"),
-        field("sStreamName"),
-        field("sFlvUrl"),
-        field("sFlvAntiCode"),
-    );
+    let (stream_name, flv_base) = (field("sStreamName"), field("sFlvUrl"));
     if stream_name.is_empty() || flv_base.is_empty() {
         return Err(PlatformError::Parse(
             "虎牙流地址缺少 sStreamName 或 sFlvUrl".to_string(),
@@ -406,17 +409,14 @@ pub fn parse_profile_room(body: &str) -> Result<ProfileRoom, PlatformError> {
         flv_base,
         stream_name,
         flv_suffix,
-        &web_player_query(cdn, flv_code),
+        &api_anti_code(field("sFlvAntiCode"), stream_name, seed)?,
     );
     let hls_url = Some(field("sHlsUrl"))
         .filter(|url| !url.is_empty())
-        .map(|base| {
-            stream_url(
-                base,
-                stream_name,
-                hls_suffix,
-                &web_player_query(cdn, field("sHlsAntiCode")),
-            )
+        .and_then(|base| {
+            // HLS is only a fallback, so a bad signature input drops it.
+            let query = api_anti_code(field("sHlsAntiCode"), stream_name, seed).ok()?;
+            Some(stream_url(base, stream_name, hls_suffix, &query))
         });
     let rates = parse_bit_rates(live_data.get("bitRateInfo"));
     snapshot.variants = variants_for(&rates, &flv_url, hls_url.as_deref(), |bitrate| {
@@ -582,21 +582,9 @@ pub fn parse_web_streams(
 }
 
 /// Turn a snapshot into `LiveInfo`, choosing the stream for `quality` by
-/// padded position (original, then falling bit rate). `primary_reachable`
-/// is the result of probing the chosen FLV URL; when it failed, the
-/// neighbouring tier is used instead.
-pub fn build_live_info(
-    snapshot: RoomSnapshot,
-    quality: Quality,
-    primary_reachable: bool,
-) -> LiveInfo {
-    let count = snapshot.variants.len();
-    let index = if primary_reachable {
-        select_variant_index(count, quality)
-    } else {
-        fallback_variant_index(count, quality)
-    };
-    let selected = index
+/// padded position (original, then falling bit rate).
+pub fn build_live_info(snapshot: RoomSnapshot, quality: Quality) -> LiveInfo {
+    let selected = select_variant_index(snapshot.variants.len(), quality)
         .and_then(|index| snapshot.variants.get(index))
         .filter(|_| snapshot.is_live)
         .and_then(|variant| {
@@ -693,20 +681,6 @@ impl HuyaAdapter {
         decode_body(&response.bytes().await?)
     }
 
-    /// HEAD probe on the chosen stream, counting only transport failures.
-    async fn probe(client: &reqwest::Client, url: &str) -> bool {
-        let mut headers = HeaderMap::new();
-        headers.insert(USER_AGENT, HeaderValue::from_static(PC_USER_AGENT));
-        headers.insert(REFERER, HeaderValue::from_static(STREAM_REFERER));
-        client
-            .head(url)
-            .headers(headers)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .is_ok()
-    }
-
     async fn fetch_inner(
         &self,
         url: &str,
@@ -734,7 +708,7 @@ impl HuyaAdapter {
         let ProfileRoom {
             mut snapshot,
             needs_web_page,
-        } = parse_profile_room(&body)?;
+        } = parse_profile_room(&body, AntiCodeSeed::now())?;
 
         if needs_web_page {
             let page = format!("{ROOM_PAGE}{}", snapshot.room_id);
@@ -743,15 +717,7 @@ impl HuyaAdapter {
             snapshot.is_live = !snapshot.variants.is_empty();
         }
 
-        let mut reachable = true;
-        if snapshot.is_live
-            && let Some(flv_url) = select_variant_index(snapshot.variants.len(), options.quality)
-                .and_then(|index| snapshot.variants.get(index))
-                .and_then(|variant| variant.flv_url.clone())
-        {
-            reachable = Self::probe(&client, &flv_url).await;
-        }
-        Ok(build_live_info(snapshot, options.quality, reachable))
+        Ok(build_live_info(snapshot, options.quality))
     }
 }
 
@@ -1032,8 +998,8 @@ mod tests {
     }
 
     #[test]
-    fn live_room_uses_the_tx_line_with_web_player_parameters() {
-        let room = parse_profile_room(MP_LIVE).unwrap();
+    fn live_room_uses_the_tx_line_signed_for_the_web_player() {
+        let room = parse_profile_room(MP_LIVE, SEED).unwrap();
         assert!(!room.needs_web_page);
         let snapshot = room.snapshot;
         assert!(snapshot.is_live);
@@ -1062,21 +1028,24 @@ mod tests {
             )),
             "{flv}"
         );
-        assert!(flv.contains("&ctype=huya_webh5&fs=bgct&t=102"), "{flv}");
+        // The whole query is rebuilt, not the API's one with a new `ctype`.
+        let api_query = "fm=RFdxOEJjSjNoNkRKdDZUWV8kMF8kMV8kMl8kMw%3D%3D&ctype=huya_live&fs=bgct";
+        let signed = anti_code(api_query, stream, SEED).unwrap();
+        assert!(flv.ends_with(&format!(".flv?{signed}")), "{flv}");
         assert!(!flv.contains("ratio="), "{flv}");
         let hls = original.hls_url.as_deref().unwrap();
         assert!(
             hls.starts_with(&format!("http://tx.hls.huya.com/src/{stream}.m3u8?")),
             "{hls}"
         );
-        assert!(hls.contains("&ctype=huya_webh5"), "{hls}");
+        assert!(hls.ends_with(&format!(".m3u8?{signed}")), "{hls}");
         for (variant, ratio) in snapshot.variants[1..].iter().zip([8000, 4000, 2000, 500]) {
             assert!(
                 variant
                     .flv_url
                     .as_deref()
                     .unwrap()
-                    .ends_with(&format!("&t=102&ratio={ratio}"))
+                    .ends_with(&format!("&codec=264&ratio={ratio}"))
             );
             assert!(
                 variant
@@ -1089,27 +1058,34 @@ mod tests {
     }
 
     #[test]
-    fn lines_other_than_tx_keep_their_parameters_and_bhct_is_switched_on_tx() {
+    fn every_line_is_signed_for_the_web_player() {
         let without_tx = MP_LIVE.replace("\"TX\"", "\"XX\"");
-        let snapshot = parse_profile_room(&without_tx).unwrap().snapshot;
+        let snapshot = parse_profile_room(&without_tx, SEED).unwrap().snapshot;
         let flv = snapshot.variants[0].flv_url.as_deref().unwrap();
         assert!(flv.starts_with("http://al.flv.huya.com/src/"), "{flv}");
-        assert!(flv.contains("&ctype=tars_mp&fs=bgct"), "{flv}");
+        assert!(flv.contains("&ctype=huya_live&ver=1&fs=bgct&"), "{flv}");
 
         let bhct = MP_LIVE.replace("&fs=bgct", "&fs=bhct");
-        let snapshot = parse_profile_room(&bhct).unwrap().snapshot;
+        let snapshot = parse_profile_room(&bhct, SEED).unwrap().snapshot;
         assert!(
             snapshot.variants[0]
                 .flv_url
                 .as_deref()
                 .unwrap()
-                .contains("&ctype=huya_webh5&fs=bgct")
+                .contains("&ctype=huya_live&ver=1&fs=bgct&")
+        );
+
+        // Nothing to sign with: an error, not an unsigned URL.
+        let unsigned = MP_LIVE.replace("&fm=", "&xx=");
+        assert_eq!(
+            parse_profile_room(&unsigned, SEED).unwrap_err().kind(),
+            "parse"
         );
     }
 
     #[test]
     fn quality_picks_by_padded_position_and_records_flv() {
-        let snapshot = parse_profile_room(MP_LIVE).unwrap().snapshot;
+        let snapshot = parse_profile_room(MP_LIVE, SEED).unwrap().snapshot;
         let expected = [
             (Quality::Od, "蓝光20M"),
             (Quality::Uhd, "蓝光8M"),
@@ -1118,7 +1094,7 @@ mod tests {
             (Quality::Ld, "流畅"),
         ];
         for (quality, name) in expected {
-            let info = build_live_info(snapshot.clone(), quality, true);
+            let info = build_live_info(snapshot.clone(), quality);
             assert!(info.is_live);
             assert_eq!(info.platform, Platform::Huya);
             assert_eq!(info.live_url.as_deref(), Some("https://www.huya.com/10001"));
@@ -1135,29 +1111,18 @@ mod tests {
                 super::super::SourceFormat::Flv
             );
         }
-        // Unreachable: one tier down, or up from the lowest.
-        let pick = |quality| {
-            build_live_info(snapshot.clone(), quality, false)
-                .selected
-                .unwrap()
-                .variant
-                .name
-        };
-        assert_eq!(pick(Quality::Od), "蓝光8M");
-        assert_eq!(pick(Quality::Ld), "超清");
-
         // Without a bit-rate list only the original exists.
         let mut single = snapshot.clone();
         single.variants.truncate(1);
-        let selected = build_live_info(single, Quality::Ld, true).selected.unwrap();
+        let selected = build_live_info(single, Quality::Ld).selected.unwrap();
         assert_eq!(selected.variant.name, "蓝光20M");
     }
 
     #[test]
     fn offline_room_has_anchor_but_no_streams() {
-        let room = parse_profile_room(MP_OFFLINE).unwrap();
+        let room = parse_profile_room(MP_OFFLINE, SEED).unwrap();
         assert!(!room.needs_web_page);
-        let info = build_live_info(room.snapshot, Quality::Od, true);
+        let info = build_live_info(room.snapshot, Quality::Od);
         assert!(!info.is_live);
         assert!(info.selected.is_none());
         assert!(info.variants.is_empty());
@@ -1169,7 +1134,7 @@ mod tests {
 
     #[test]
     fn api_errors_map_to_error_kinds() {
-        let error = parse_profile_room(MP_NOT_FOUND).unwrap_err();
+        let error = parse_profile_room(MP_NOT_FOUND, SEED).unwrap_err();
         assert_eq!(error.kind(), "invalid_url");
         assert!(error.message().contains("该主播不存在"), "{error}");
         let cases = [
@@ -1190,13 +1155,17 @@ mod tests {
             ),
         ];
         for (body, kind) in cases {
-            assert_eq!(parse_profile_room(body).unwrap_err().kind(), kind, "{body}");
+            assert_eq!(
+                parse_profile_room(body, SEED).unwrap_err().kind(),
+                kind,
+                "{body}"
+            );
         }
     }
 
     #[test]
     fn lol_rooms_read_streams_from_the_web_page_with_fresh_anti_codes() {
-        let room = parse_profile_room(MP_LOL).unwrap();
+        let room = parse_profile_room(MP_LOL, SEED).unwrap();
         assert!(room.needs_web_page);
         assert!(room.snapshot.is_live);
         assert!(room.snapshot.variants.is_empty());
@@ -1238,7 +1207,7 @@ mod tests {
 
         let mut snapshot = room.snapshot;
         snapshot.variants = variants;
-        let info = build_live_info(snapshot, Quality::Od, true);
+        let info = build_live_info(snapshot, Quality::Od);
         assert!(info.is_live);
         assert_eq!(info.selected.unwrap().variant.name, "蓝光20M");
 
@@ -1344,9 +1313,8 @@ mod tests {
     #[test]
     fn headers_carry_cookies_only_to_huya_pages() {
         let info = build_live_info(
-            parse_profile_room(MP_LIVE).unwrap().snapshot,
+            parse_profile_room(MP_LIVE, SEED).unwrap().snapshot,
             Quality::Od,
-            true,
         );
         assert!(
             info.stream_headers
