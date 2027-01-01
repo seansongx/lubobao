@@ -2521,7 +2521,7 @@ dependencies = [
 [[package]]
 name = "kit-feedback"
 version = "0.1.0"
-source = "git+https://github.com/seansongx/desktop-kit?rev=794d86343ed4c38db602cf0b7d126d79e90dded3#794d86343ed4c38db602cf0b7d126d79e90dded3"
+source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
 dependencies = [
  "serde_json",
 ]
@@ -2529,7 +2529,7 @@ dependencies = [
 [[package]]
 name = "kit-license"
 version = "0.1.0"
-source = "git+https://github.com/seansongx/desktop-kit?rev=794d86343ed4c38db602cf0b7d126d79e90dded3#794d86343ed4c38db602cf0b7d126d79e90dded3"
+source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -2538,6 +2538,19 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "windows-registry 0.101.0",
+]
+
+[[package]]
+name = "kit-update"
+version = "0.1.0"
+source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
+dependencies = [
+ "base64 0.23.1",
+ "log",
+ "minisign-verify",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-updater",
 ]
 
 [[package]]
@@ -2655,6 +2668,7 @@ dependencies = [
  "getrandom 0.3.4",
  "kit-feedback",
  "kit-license",
+ "kit-update",
  "libc",
  "log",
  "lubobao-core",
