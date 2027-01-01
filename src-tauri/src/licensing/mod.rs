@@ -3,26 +3,27 @@
 //! 只属于桌面端：`lubobao-core` 和命令行版没有授权。代码开源，不做防破解。
 //!
 //! - 授权文件由 xiaofany.com 签发，原样存在应用数据目录的 `license`，用内置公钥离线验证
-//!   （[`token`]）。
-//! - 只有服务端明确说授权无效时才删除本地文件（[`REVOKING_CODES`]）。断网、5xx、429 时什么都不变；
+//!   （`kit_license::verify`）。
+//! - 只有服务端明确说授权无效时才删除本地文件（`kit_license::Failure::ends_license`）。断网、5xx、429 时什么都不变；
 //!   文件过期也不删，因为过期的文件仍能续期。
+//! - 授权文件、设备标识、请求和答复的格式各软件都一样，在 desktop-kit 的 `kit-license`、
+//!   `kit-feedback` 里；联网、存文件和免费版的规则在这里。
 //! - 没有内置公钥的构建（[`PUBLIC_KEYS`] 为空）视为没有配置授权，不发请求。
 
 mod client;
 mod device;
 pub mod rooms;
 pub mod tauri_glue;
-mod token;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use kit_feedback::Feedback;
+use kit_license::{App, Code, Invalid, Issued, Kind, License, PublicKey, Request};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
-use client::{Client, Failure, Issued};
-use token::{Invalid, LicenseKind, Payload, PublicKey};
+use client::{Client, Offline};
 
 /// 在 xiaofany.com 上的软件标识。
 const PRODUCT: &str = "lubobao";
@@ -40,16 +41,6 @@ const RELEASED_AT: Option<&str> = option_env!("LUBOBAO_RELEASED_AT");
 const LICENSE_FILE: &str = "license";
 const STATE_FILE: &str = "license-state.json";
 
-/// 收到这些错误码时删除本地授权文件，其他失败一律保留。
-const REVOKING_CODES: &[&str] = &[
-    "license_revoked",
-    "device_unbound",
-    "invalid_license",
-    "trial_expired",
-];
-
-/// 反馈内容的字数上限，按 UTF-16 计，与服务端和界面一致。
-const FEEDBACK_MAX: usize = 1000;
 const HOUR: i64 = 3600;
 const DAY: i64 = 86400;
 /// 免费版最多自动录制几个直播间。
@@ -83,7 +74,7 @@ pub enum FreeReason {
     Expired,
     /// 系统时间被调早了，需要联网核对。
     ClockChanged,
-    /// 授权文件是用新密钥签的，需要更新软件。
+    /// 授权文件是用新密钥签的，或格式比这个版本新，需要更新软件。
     UnknownKey,
     /// 本版本在更新有效期之后发布，需要续费或装回旧版。
     UpdatesExpired,
@@ -123,14 +114,70 @@ impl LicenseError {
     }
 }
 
+impl From<Offline> for LicenseError {
+    fn from(_: Offline) -> Self {
+        Self::new("unavailable", "无法连接服务器，请检查网络后再试")
+    }
+}
+
+impl From<kit_license::Failure> for LicenseError {
+    fn from(failure: kit_license::Failure) -> Self {
+        use kit_license::Failure;
+        match failure {
+            Failure::Rejected { code, message } if message.is_empty() => {
+                Self::new(code.as_str(), code.as_str())
+            }
+            Failure::Rejected { code, message } => Self::new(code.as_str(), &message),
+            Failure::TooMany => Self::new("rate_limited", "操作太频繁，请稍后再试"),
+            Failure::Unavailable { .. } => server_trouble(),
+        }
+    }
+}
+
+impl From<kit_feedback::Failure> for LicenseError {
+    fn from(failure: kit_feedback::Failure) -> Self {
+        use kit_feedback::Failure;
+        match failure {
+            Failure::TooMany { message } if !message.is_empty() => {
+                Self::new("rate_limited", &message)
+            }
+            Failure::TooMany { .. } => Self::new("rate_limited", "操作太频繁，请稍后再试"),
+            Failure::Refused { code, .. } if !code.is_empty() => {
+                Self::new(&code, "没有提交成功，请稍后再试")
+            }
+            Failure::Refused { .. } => server_trouble(),
+        }
+    }
+}
+
+/// 服务端出错，或者返回的不是约定的内容。不代表授权失效。
+fn server_trouble() -> LicenseError {
+    LicenseError::new("licensing_unavailable", "服务暂时不可用，请稍后再试")
+}
+
+/// 授权请求没成功。
+enum Failure {
+    Offline(Offline),
+    Answered(kit_license::Failure),
+}
+
+impl From<Offline> for Failure {
+    fn from(offline: Offline) -> Self {
+        Self::Offline(offline)
+    }
+}
+
+impl From<kit_license::Failure> for Failure {
+    fn from(failure: kit_license::Failure) -> Self {
+        Self::Answered(failure)
+    }
+}
+
 impl From<Failure> for LicenseError {
     fn from(failure: Failure) -> Self {
         match failure {
-            Failure::Rejected { code, message } => Self { code, message },
-            Failure::Unavailable { code, message } => Self {
-                code: code.into(),
-                message,
-            },
+            Failure::Offline(offline) => offline.into(),
+            Failure::Answered(failure) => failure.into(),
         }
     }
 }
@@ -149,7 +196,7 @@ enum Stored {
     None,
     Valid {
         token: String,
-        payload: Payload,
+        payload: License,
     },
     /// 本地有文件但不能用。
     Unusable(Invalid),
@@ -229,12 +276,9 @@ impl LicenseManager {
         let stored = match fs::read_to_string(config.dir.join(LICENSE_FILE)) {
             Ok(text) => {
                 let token = text.trim().to_string();
-                match token::verify(
-                    &token,
-                    &config.keys,
-                    PRODUCT,
-                    device.as_deref().unwrap_or_default(),
-                ) {
+                match kit_license::verify(&token, &config.keys, PRODUCT, |id| {
+                    Some(id) == device.as_deref()
+                }) {
                     Ok(payload) => Stored::Valid { token, payload },
                     Err(invalid) => Stored::Unusable(invalid),
                 }
@@ -285,7 +329,9 @@ impl LicenseManager {
         } else {
             match (&state.stored, payload) {
                 (_, Some(_)) if state.clock_changed => (Plan::Free, Some(FreeReason::ClockChanged)),
-                (_, Some(payload)) if now >= payload.exp => (Plan::Free, Some(FreeReason::Expired)),
+                (_, Some(payload)) if now >= payload.expires_at => {
+                    (Plan::Free, Some(FreeReason::Expired))
+                }
                 // 试用文件没有更新有效期，不受影响。
                 (_, Some(payload))
                     if self
@@ -296,10 +342,10 @@ impl LicenseManager {
                     (Plan::Free, Some(FreeReason::UpdatesExpired))
                 }
                 (_, Some(payload)) => match payload.kind {
-                    LicenseKind::License => (Plan::Licensed, None),
-                    LicenseKind::Trial => (Plan::Trial, None),
+                    Kind::License => (Plan::Licensed, None),
+                    Kind::Trial => (Plan::Trial, None),
                 },
-                (Stored::Unusable(Invalid::UnknownKey), _) => {
+                (Stored::Unusable(Invalid::UnknownKey | Invalid::Newer), _) => {
                     (Plan::Free, Some(FreeReason::UnknownKey))
                 }
                 _ if state.memory.settled => (Plan::Free, Some(FreeReason::NoLicense)),
@@ -309,14 +355,14 @@ impl LicenseManager {
         LicenseStatus {
             plan,
             free_reason,
-            expires_at: payload.map(|payload| payload.exp),
+            expires_at: payload.map(|payload| payload.expires_at),
             updates_until: payload.and_then(|payload| payload.updates_until),
             room_limit: match plan {
                 Plan::NotConfigured | Plan::Trial => None,
-                Plan::Licensed => payload.and_then(|payload| payload.max_rooms),
+                Plan::Licensed => payload.and_then(max_rooms),
                 Plan::Free => Some(FREE_ROOMS),
             },
-            code_tail: payload.and_then(|payload| payload.tail.clone()),
+            code_tail: payload.and_then(|payload| payload.code_tail.clone()),
             devices: state.devices,
             max_devices: payload.and_then(|payload| payload.max_devices),
         }
@@ -386,14 +432,12 @@ impl LicenseManager {
             match &state.stored {
                 Stored::Valid { token, .. } => Some(token.clone()),
                 // 更新软件后就能用，不能拿试用的文件盖掉它。
-                Stored::Unusable(Invalid::UnknownKey) => return Ok(()),
+                Stored::Unusable(Invalid::UnknownKey | Invalid::Newer) => return Ok(()),
                 _ => None,
             }
         };
         if let Some(token) = token {
-            let mut body = self.client_info();
-            body.insert("license".into(), token.into());
-            match self.client.issue("refresh", &body).await {
+            match self.issue(self.app("").refresh(&token)).await {
                 Ok(issued) => return self.accept(issued, now),
                 Err(failure) => {
                     if !self.drop_if_revoked(&failure) {
@@ -406,13 +450,12 @@ impl LicenseManager {
     }
 
     async fn request_trial(&self, now: i64) -> Result<(), LicenseError> {
-        let mut body = self.client_info();
-        body.insert("deviceId".into(), self.device.clone().into());
-        match self.client.issue("trial", &body).await {
+        match self.issue(self.app("").trial(self.device_id())).await {
             Ok(issued) => self.accept(issued, now),
-            Err(Failure::Rejected { code, .. })
-                if code == "trial_expired" || code == "trial_unavailable" =>
-            {
+            Err(Failure::Answered(kit_license::Failure::Rejected {
+                code: Code::TrialExpired | Code::TrialUnavailable,
+                ..
+            })) => {
                 {
                     let mut state = self.lock();
                     state.memory.settled = true;
@@ -435,11 +478,11 @@ impl LicenseManager {
     ) -> Result<LicenseStatus, LicenseError> {
         self.ensure_configured()?;
         let _network = self.network.lock().await;
-        let mut body = self.client_info();
-        body.insert("deviceId".into(), self.device.clone().into());
-        body.insert("deviceName".into(), device_name.trim().into());
-        body.insert("code".into(), code.trim().into());
-        let issued = self.client.issue("activate", &body).await?;
+        let request = self
+            .app(device_name)
+            .activate(self.device_id(), code)
+            .ok_or_else(|| LicenseError::new("invalid_code", "请输入激活码"))?;
+        let issued = self.issue(request).await?;
         let result = self.accept(issued, now);
         self.announce(now);
         result.map(|()| self.status(now))
@@ -450,16 +493,11 @@ impl LicenseManager {
         self.ensure_configured()?;
         let _network = self.network.lock().await;
         let token = match &self.lock().stored {
-            Stored::Valid { token, payload } if payload.kind == LicenseKind::License => {
-                token.clone()
-            }
+            Stored::Valid { token, payload } if payload.kind == Kind::License => token.clone(),
             _ => return Err(LicenseError::new("no_license", "本机没有激活")),
         };
-        let mut body = Map::new();
-        body.insert("product".into(), PRODUCT.into());
-        body.insert("license".into(), token.into());
-        match self.client.post("licenses/deactivate", &body).await {
-            Ok(_) => self.drop_license(),
+        match self.unbind(self.app("").deactivate(&token)).await {
+            Ok(()) => self.drop_license(),
             Err(failure) => {
                 if !self.drop_if_revoked(&failure) {
                     return Err(failure.into());
@@ -475,22 +513,22 @@ impl LicenseManager {
 
     /// 提交反馈。没有内置公钥的构建也能用；有本地授权文件时附上，方便对应到激活码。
     pub async fn submit_feedback(&self, content: &str, contact: &str) -> Result<(), LicenseError> {
-        let content = content.trim();
-        let length = content.encode_utf16().count();
-        if length == 0 || length > FEEDBACK_MAX {
-            return Err(LicenseError::new(
-                "invalid_input",
-                "反馈内容要在 1 到 1000 字之间",
-            ));
+        let license = match &self.lock().stored {
+            Stored::Valid { token, .. } => token.clone(),
+            _ => String::new(),
+        };
+        let body = Feedback {
+            product: PRODUCT,
+            content,
+            contact,
+            app_version: &self.config.app_version,
+            os_version: &device::os_version(),
+            license: &license,
         }
-        let mut body = self.client_info();
-        body.insert("content".into(), content.into());
-        body.insert("contact".into(), contact.trim().into());
-        if let Stored::Valid { token, .. } = &self.lock().stored {
-            body.insert("license".into(), token.clone().into());
-        }
-        self.client.post("feedback", &body).await?;
-        Ok(())
+        .body()
+        .map_err(|invalid| LicenseError::new("invalid_input", &invalid.to_string()))?;
+        let (status, reply) = self.client.post(kit_feedback::PATH, &body).await?;
+        Ok(kit_feedback::read_reply(status, &reply)?)
     }
 
     fn ensure_configured(&self) -> Result<(), LicenseError> {
@@ -503,28 +541,39 @@ impl LicenseManager {
         ))
     }
 
-    fn client_info(&self) -> Map<String, Value> {
-        let platform = if cfg!(windows) {
-            "win"
-        } else if cfg!(target_os = "macos") {
-            "mac"
-        } else {
-            "linux"
-        };
-        let mut info = Map::new();
-        info.insert("product".into(), PRODUCT.into());
-        info.insert("platform".into(), platform.into());
-        info.insert("osVersion".into(), device::os_version().into());
-        info.insert("appVersion".into(), self.config.app_version.clone().into());
-        info
+    /// 随请求提交的软件和系统信息。`device_name` 只有激活时才带。
+    fn app(&self, device_name: &str) -> App {
+        App {
+            product: PRODUCT.into(),
+            version: self.config.app_version.clone(),
+            os_version: device::os_version(),
+            device_name: device_name.into(),
+        }
+    }
+
+    fn device_id(&self) -> &str {
+        self.device.as_deref().unwrap_or_default()
+    }
+
+    /// 激活、续期、试用。
+    async fn issue(&self, request: Request) -> Result<Issued, Failure> {
+        let (status, reply) = self.client.post(request.path, &request.body).await?;
+        Ok(kit_license::read_issued(status, &reply)?)
+    }
+
+    async fn unbind(&self, request: Request) -> Result<(), Failure> {
+        let (status, reply) = self.client.post(request.path, &request.body).await?;
+        Ok(kit_license::read_done(status, &reply)?)
     }
 
     /// 收下服务端签发的授权文件：先在本地验证，再存盘。
     fn accept(&self, issued: Issued, now: i64) -> Result<(), LicenseError> {
-        let device = self.device.as_deref().unwrap_or_default();
-        let payload = match token::verify(&issued.license, &self.config.keys, PRODUCT, device) {
+        let verified = kit_license::verify(&issued.license, &self.config.keys, PRODUCT, |id| {
+            id == self.device_id()
+        });
+        let payload = match verified {
             Ok(payload) => payload,
-            Err(Invalid::UnknownKey) => {
+            Err(Invalid::UnknownKey | Invalid::Newer) => {
                 return Err(LicenseError::new(
                     "unknown_key",
                     "当前版本无法识别新的授权文件，请更新录播宝",
@@ -542,7 +591,7 @@ impl LicenseManager {
             issued.license.as_bytes(),
         );
         // 刚签发的文件在本机看来已经过期或还没签发，说明本机时间不对。
-        let clock_wrong = now >= payload.exp || payload.iat > now + DAY;
+        let clock_wrong = now >= payload.expires_at || payload.issued_at > now + DAY;
         {
             let mut state = self.lock();
             state.stored = Stored::Valid {
@@ -582,13 +631,14 @@ impl LicenseManager {
     }
 
     fn drop_if_revoked(&self, failure: &Failure) -> bool {
-        let revoked = matches!(failure, Failure::Rejected { code, .. }
-            if REVOKING_CODES.contains(&code.as_str()));
-        if revoked {
-            log::warn!("录播宝的本地授权已失效：{failure:?}");
-            self.drop_license();
+        match failure {
+            Failure::Answered(failure) if failure.ends_license() => {
+                log::warn!("录播宝的本地授权已失效：{failure}");
+                self.drop_license();
+                true
+            }
+            _ => false,
         }
-        revoked
     }
 
     fn drop_license(&self) {
@@ -617,14 +667,19 @@ impl LicenseManager {
     }
 }
 
-/// 先写临时文件再改名，中途断电不会留下半个文件。
+/// 授权文件写的直播间上限，没有表示不限。只有录播宝用。
+fn max_rooms(payload: &License) -> Option<u32> {
+    payload.extra.get("maxRooms")?.as_u64()?.try_into().ok()
+}
+
 /// 发布时间是否晚于更新有效期；正好相等算在有效期内。
-fn released_after(payload: &Payload, released_at: i64) -> bool {
+fn released_after(payload: &License, released_at: i64) -> bool {
     payload
         .updates_until
         .is_some_and(|until| released_at > until)
 }
 
+/// 先写临时文件再改名，中途断电不会留下半个文件。
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -638,7 +693,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// 生成的样本。
 #[cfg(test)]
 mod fixture {
-    use super::token::PublicKey;
+    use kit_license::PublicKey;
 
     pub fn fixture(name: &str) -> String {
         let text = include_str!("../../tests/fixtures/license.json");

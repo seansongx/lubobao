@@ -1,36 +1,27 @@
 //! 设备标识和随请求提交的系统信息。
 //!
-//! 设备标识由系统机器码和软件专属的固定密钥做 HMAC-SHA256 得到，服务端收不到原始机器码，
-//! 不同软件之间也对不上。原始机器码只在这里使用，不写日志、不返回给前端。
+//! 设备标识由系统机器码算出（`kit_license::device_id`），服务端收不到原始机器码，不同软件之间也
+//! 对不上。原始机器码只在这里使用，不写日志、不返回给前端。
 
 use std::fs;
 use std::path::Path;
-
-use aws_lc_rs::hmac;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::PRODUCT;
 
 /// 取不到机器码时用的随机值，存在应用数据目录。
 const SEED_FILE: &str = "device-seed";
 
-fn derive(product: &str, machine_id: &str) -> String {
-    let key = hmac::Key::new(hmac::HMAC_SHA256, format!("xiaofany:{product}").as_bytes());
-    URL_SAFE_NO_PAD.encode(hmac::sign(&key, machine_id.as_bytes()))
-}
-
 /// 本机的设备标识。机器码取不到时用存在 `dir` 里的随机值代替（删掉数据目录后会变）；
 /// 随机值也存不下来时返回 `None`，免得每次启动都算成一台新设备。
 pub fn device_id(dir: &Path) -> Option<String> {
-    let machine = machine_id()
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
-    let source = match machine {
-        Some(id) => id,
-        None => random_seed(dir)?,
+    let source = match kit_license::machine_id() {
+        Ok(id) => id,
+        Err(error) => {
+            log::warn!("录播宝取不到机器码：{error}");
+            random_seed(dir)?
+        }
     };
-    Some(derive(PRODUCT, &source))
+    Some(kit_license::device_id(PRODUCT, &source))
 }
 
 fn random_seed(dir: &Path) -> Option<String> {
@@ -46,35 +37,6 @@ fn random_seed(dir: &Path) -> Option<String> {
     fs::create_dir_all(dir).ok()?;
     fs::write(&path, &seed).ok()?;
     Some(seed)
-}
-
-#[cfg(windows)]
-fn machine_id() -> Option<String> {
-    windows_registry::LOCAL_MACHINE
-        .open(r"SOFTWARE\Microsoft\Cryptography")
-        .and_then(|key| key.get_string("MachineGuid"))
-        .ok()
-}
-
-#[cfg(target_os = "macos")]
-fn machine_id() -> Option<String> {
-    let text = command_output("/usr/sbin/ioreg", &["-rd1", "-c", "IOPlatformExpertDevice"])?;
-    parse_platform_uuid(&text)
-}
-
-#[cfg(target_os = "linux")]
-fn machine_id() -> Option<String> {
-    fs::read_to_string("/etc/machine-id").ok()
-}
-
-/// `ioreg` 输出里的 `"IOPlatformUUID" = "…"`。
-#[cfg(any(target_os = "macos", test))]
-fn parse_platform_uuid(text: &str) -> Option<String> {
-    text.lines()
-        .find(|line| line.contains("\"IOPlatformUUID\""))?
-        .split('"')
-        .nth(3)
-        .map(str::to_string)
 }
 
 #[cfg(target_os = "macos")]
@@ -143,9 +105,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn derives_the_same_id_as_the_documented_algorithm() {
-        assert_eq!(derive("lubobao", &fixture("machine")), fixture("device"));
-        assert_ne!(derive("other", &fixture("machine")), fixture("device"));
+    fn activated_devices_keep_their_id() {
+        // 已经激活的用户靠它认出来，变了就会变成没激活。
+        assert_eq!(
+            kit_license::device_id(PRODUCT, &fixture("machine")),
+            fixture("device")
+        );
     }
 
     #[test]
@@ -154,7 +119,7 @@ mod tests {
         let id = device_id(dir.path()).unwrap();
         assert_eq!(id.len(), 43);
         assert_eq!(device_id(dir.path()).unwrap(), id);
-        if let Some(machine) = machine_id() {
+        if let Ok(machine) = kit_license::machine_id() {
             assert!(!id.contains(machine.trim()));
         }
     }
@@ -164,16 +129,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let seed = random_seed(dir.path()).unwrap();
         assert_eq!(random_seed(dir.path()).unwrap(), seed);
-    }
-
-    #[test]
-    fn reads_the_uuid_from_ioreg_output() {
-        let text = "+-o J773gAP  <class IOPlatformExpertDevice>\n    {\n      \"IOPlatformSerialNumber\" = \"SERIAL\"\n      \"IOPlatformUUID\" = \"0A1B2C3D-0000-1111-2222-333344445555\"\n    }";
-        assert_eq!(
-            parse_platform_uuid(text).as_deref(),
-            Some("0A1B2C3D-0000-1111-2222-333344445555")
-        );
-        assert_eq!(parse_platform_uuid("{}"), None);
     }
 
     #[test]

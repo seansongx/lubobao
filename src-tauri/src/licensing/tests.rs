@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
 
+use serde_json::Value;
+
 use super::fixture::{fixture, keys};
 use super::*;
 
@@ -137,6 +139,21 @@ async fn activation_replaces_the_trial() {
     assert_eq!(request["code"], "LBB-1");
     assert_eq!(request["deviceName"], "书房电脑");
     assert_eq!(stored(dir.path()), Some(fixture("license")));
+}
+
+#[tokio::test]
+async fn pasted_codes_are_cleaned_up_before_sending() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start(vec![issued("license")]);
+    let manager = open_at(dir.path(), &server, NOW);
+    // 没有激活码的不发请求。
+    let error = manager.activate("激活码：", "", NOW).await.unwrap_err();
+    assert_eq!(error.code, "invalid_code");
+    manager
+        .activate("激活码：ＬＢＢ－1\r\n", "", NOW)
+        .await
+        .unwrap();
+    assert_eq!(server.requests.lock().unwrap()[0].1["code"], "LBB-1");
 }
 
 #[tokio::test]
