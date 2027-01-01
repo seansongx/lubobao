@@ -35,9 +35,9 @@ tauri-plugin-log = "2"
 log.workspace = true
 getrandom = "0.3"
 reqwest.workspace = true
-# 授权文件验签和设备标识（licensing）。rustls 已经在用这个库，不多编译一份。
-aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "aws-lc-sys"] }
-base64 = "0.23"
+# 授权和反馈里各软件都一样的部分（licensing）。固定到一个提交，要升级就改 rev，两个一起改。
+kit-feedback = { git = "https://github.com/seansongx/desktop-kit", rev = "794d86343ed4c38db602cf0b7d126d79e90dded3" }
+kit-license = { git = "https://github.com/seansongx/desktop-kit", rev = "794d86343ed4c38db602cf0b7d126d79e90dded3" }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
