@@ -2521,15 +2521,20 @@ dependencies = [
 [[package]]
 name = "kit-feedback"
 version = "0.1.0"
-source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
+source = "git+https://github.com/seansongx/desktop-kit?rev=d017bd45a5613ac48f225c65befa987576810684#d017bd45a5613ac48f225c65befa987576810684"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
+name = "kit-installer"
+version = "0.1.0"
+source = "git+https://github.com/seansongx/desktop-kit?rev=d017bd45a5613ac48f225c65befa987576810684#d017bd45a5613ac48f225c65befa987576810684"
+
+[[package]]
 name = "kit-license"
 version = "0.1.0"
-source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
+source = "git+https://github.com/seansongx/desktop-kit?rev=d017bd45a5613ac48f225c65befa987576810684#d017bd45a5613ac48f225c65befa987576810684"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -2543,7 +2548,7 @@ dependencies = [
 [[package]]
 name = "kit-update"
 version = "0.1.0"
-source = "git+https://github.com/seansongx/desktop-kit?rev=7176fcb56de15d3f974f718cade2f2152a0e1473#7176fcb56de15d3f974f718cade2f2152a0e1473"
+source = "git+https://github.com/seansongx/desktop-kit?rev=d017bd45a5613ac48f225c65befa987576810684#d017bd45a5613ac48f225c65befa987576810684"
 dependencies = [
  "base64 0.23.1",
  "log",
@@ -2667,6 +2672,7 @@ version = "0.4.1"
 dependencies = [
  "getrandom 0.3.4",
  "kit-feedback",
+ "kit-installer",
  "kit-license",
  "kit-update",
  "libc",
