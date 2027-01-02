@@ -17,6 +17,7 @@ name = "lubobao_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
+kit-installer = { git = "https://github.com/seansongx/desktop-kit", rev = "d017bd45a5613ac48f225c65befa987576810684" }
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -36,9 +37,9 @@ log.workspace = true
 getrandom = "0.3"
 reqwest.workspace = true
 # 授权、反馈（licensing）和更新（desktop::update）里各软件都一样的部分。固定到一个提交，要升级就改 rev，三个一起改。
-kit-feedback = { git = "https://github.com/seansongx/desktop-kit", rev = "7176fcb56de15d3f974f718cade2f2152a0e1473" }
-kit-license = { git = "https://github.com/seansongx/desktop-kit", rev = "7176fcb56de15d3f974f718cade2f2152a0e1473" }
-kit-update = { git = "https://github.com/seansongx/desktop-kit", rev = "7176fcb56de15d3f974f718cade2f2152a0e1473" }
+kit-feedback = { git = "https://github.com/seansongx/desktop-kit", rev = "d017bd45a5613ac48f225c65befa987576810684" }
+kit-license = { git = "https://github.com/seansongx/desktop-kit", rev = "d017bd45a5613ac48f225c65befa987576810684" }
+kit-update = { git = "https://github.com/seansongx/desktop-kit", rev = "d017bd45a5613ac48f225c65befa987576810684" }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
